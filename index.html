@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>هارت كريب | Heart Crepe — حدائق الأهرام، مفتوح 24 ساعة</title>
+  <meta name="robots" content="noindex, nofollow" />
   <meta name="description" content="هارت كريب (معمول بحب) — كريب فرايد تشيكن، بيتزا كريب تكفي فردين، برجر بيف، وتورتيلا ساخنة في حدائق الأهرام، شارع العوضي أمام مدرسة النورمان إيجل. مفتوح 24 ساعة." />
   <script type="application/ld+json">
   {
@@ -1667,18 +1668,58 @@
         border: none;
       }
     }
+
+    .paused-banner {
+      display: none;
+      background: #7C2D12;
+      color: #FFF7ED;
+      font-size: 0.88rem;
+      font-weight: 700;
+      padding: 10px 16px;
+      text-align: center;
+      border-bottom: 1px solid rgba(255,255,255,0.12);
+    }
+    .paused-banner.show { display: block; }
+    .item-card.sold-out { opacity: 0.68; }
+    .item-card.sold-out .item-media img { filter: grayscale(0.75); }
+    .sold-out-badge {
+      position: absolute;
+      top: 10px;
+      inset-inline-end: 10px;
+      background: #991B1B;
+      color: #FFFFFF;
+      font-size: 0.72rem;
+      font-weight: 800;
+      padding: 3px 9px;
+      border-radius: var(--hc-radius-pill);
+    }
+    .sold-out-inline {
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: #991B1B;
+      background: #FEE2E2;
+      padding: 2px 8px;
+      border-radius: var(--hc-radius-pill);
+      white-space: nowrap;
+    }
+    .add-btn:disabled {
+      background: #EDE8E1;
+      color: #846E65;
+      border-color: rgba(132,110,101,0.22);
+      cursor: not-allowed;
+    }
+    .add-btn:disabled:hover {
+      background: #EDE8E1;
+      color: #846E65;
+      border-color: rgba(132,110,101,0.22);
+    }
   </style>
 </head>
 <body>
 
-  <!-- Dismissible Preview / Draft Notice -->
-  <div class="preview-bar" id="previewBar">
-    <div class="preview-bar-inner">
-      <span><strong>نسخة معاينة:</strong> الأسعار مأخوذة من صور المنيو على خرائط جوجل (منذ سنة) وتحتاج تأكيد الفرع قبل الإطلاق.</span>
-      <div class="preview-bar-actions">
-        <button class="preview-chip-btn" type="button" onclick="openOwnerModal()">لوحة المالك (نموذج)</button>
-        <button class="preview-close" type="button" aria-label="إغلاق الشريط" onclick="document.getElementById('previewBar').style.display='none'">×</button>
-      </div>
+  <!-- Dynamic Pause Ordering Banner (controlled from owner link) -->
+  <div class="paused-banner" id="pausedBanner" role="status">استقبال الطلبات متوقف مؤقتاً بسبب الضغط — يمكنك التواصل هاتفياً أو عبر واتساب.</div>
+
     </div>
   </div>
 
@@ -2000,12 +2041,11 @@
           <a href="#build">ابنِ كريبك</a>
           <a href="#contact">التواصل</a>
           <a href="https://maps.app.goo.gl/4XYeXV6WxhBpKHtY8?g_st=ac" target="_blank" rel="noopener" onclick="recordTap('directions')">خرائط جوجل</a>
-          <button type="button" style="color:var(--hc-gold);font-weight:700;" onclick="openOwnerModal()">لوحة المالك (نموذج)</button>
         </div>
       </div>
       <div class="footer-bottom">
         <span>أرقام الطلب: <a href="tel:+201050272252" style="direction:ltr;display:inline-block;" onclick="recordTap('call')">01050272252</a> · <a href="tel:+201115422058" style="direction:ltr;display:inline-block;" onclick="recordTap('call')">01115422058</a></span>
-        <span>الصور توضيحية للمعاينة · التقييم 4.5 ★ (80 تقييم) من خرائط جوجل</span>
+        <span>الأسعار المعلّمة بـ «راجع السعر» قيد التأكيد مع الفرع · التقييم 4.5 ★ (80 تقييم) من خرائط جوجل</span>
       </div>
     </div>
   </footer>
@@ -2076,46 +2116,6 @@
     </div>
   </div>
 
-  <!-- Owner Preview Modal -->
-  <div class="overlay" id="ownerModal" role="dialog" aria-modal="true" aria-labelledby="ownerModalTitle" onclick="if(event.target===this) closeOwnerModal()">
-    <div class="modal" style="max-width:560px;">
-      <div class="modal-head">
-        <h3 id="ownerModalTitle">لوحة المالك — معاينة المزايا</h3>
-        <button type="button" class="close-btn" aria-label="إغلاق" onclick="closeOwnerModal()">×</button>
-      </div>
-      <div class="modal-body">
-        <p style="font-size:0.86rem;color:var(--hc-ink-2);margin-bottom:14px;">
-          عدادات الضغطات في المتصفح ده فقط — بدون حفظ أي بيانات شخصية للزوار (تتطابق مع مهمة <strong>S4</strong> في خطة العمل).
-        </p>
-        <div class="stat-grid">
-          <div class="stat-box">
-            <strong class="tabular" id="statCall">0</strong>
-            <span>اتصالات</span>
-          </div>
-          <div class="stat-box">
-            <strong class="tabular" id="statWa">0</strong>
-            <span>واتساب</span>
-          </div>
-          <div class="stat-box">
-            <strong class="tabular" id="statDir">0</strong>
-            <span>اتجاهات جوجل</span>
-          </div>
-        </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-          <strong style="font-size:0.88rem;color:var(--hc-burgundy);">ملخص إعداد العميل (`site.json`)</strong>
-          <button type="button" class="btn btn-outline btn-sm" onclick="copySiteJson()">نسخ JSON</button>
-        </div>
-        <pre class="json-pre" id="siteJsonPre"></pre>
-        <p style="font-size:0.78rem;color:var(--hc-muted);margin-top:10px;">
-          كل الأسعار مخزّنة داخلياً بالقروش الصحيحة (integer piasters)، وأرقام الهواتف المصرية تتوحد تلقائياً لصيغة <code dir="ltr">+201XXXXXXXXX</code> حتى لو كتب العميل أرقاماً عربية.
-        </p>
-      </div>
-      <div class="modal-foot" style="display:flex;gap:8px;justify-content:flex-end;">
-        <button type="button" class="btn btn-outline btn-sm" onclick="resetTaps()">تصفير العدادات</button>
-        <button type="button" class="btn btn-burgundy btn-sm" onclick="closeOwnerModal()">تم</button>
-      </div>
-    </div>
-  </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -2305,6 +2305,8 @@
     // Persistent Local State (isolated namespace per business slug)
     const CART_KEY = 'hc_cart_v1';
     const TAPS_KEY = 'hc_taps_v1';
+    const ORDERS_KEY = 'hc_orders_v1';
+    const OVERRIDES_KEY = 'hc_overrides_v1';
 
     let state = {
       activeCat: 'all',
@@ -2318,6 +2320,7 @@
       byoExtra: null,
       byoSpice: 'بارد',
       taps: loadJson(TAPS_KEY, { call: 0, whatsapp: 0, directions: 0 }),
+      overrides: loadJson(OVERRIDES_KEY, { paused: false, soldOut: {}, prices: {} }),
       lastOrder: null,
       orderStage: 0
     };
@@ -2337,11 +2340,34 @@
       } catch {}
     }
 
+    function getEffectivePrice(item) {
+      const ov = state.overrides && state.overrides.prices && state.overrides.prices[item.id];
+      return (typeof ov === 'number' && Number.isInteger(ov) && ov > 0) ? ov : item.pricePiasters;
+    }
+
+    function isItemSoldOut(itemId) {
+      return Boolean(state.overrides && state.overrides.soldOut && state.overrides.soldOut[itemId]);
+    }
+
+    function isStorePaused() {
+      return Boolean(state.overrides && state.overrides.paused);
+    }
+
+    function syncPausedUI() {
+      const banner = document.getElementById('pausedBanner');
+      if (banner) banner.classList.toggle('show', isStorePaused());
+      const byoBtn = document.getElementById('addByoBtn');
+      if (byoBtn) {
+        byoBtn.disabled = isStorePaused();
+        byoBtn.textContent = isStorePaused() ? 'الطلبات متوقفة مؤقتاً' : 'أضف كريبك للسلة';
+      }
+    }
+
     function recordTap(kind) {
+      state.taps = loadJson(TAPS_KEY, { call: 0, whatsapp: 0, directions: 0 });
       if (!state.taps[kind] && state.taps[kind] !== 0) state.taps[kind] = 0;
       state.taps[kind] += 1;
       saveJson(TAPS_KEY, state.taps);
-      updateOwnerStatsUI();
     }
 
     function showToast(msg) {
@@ -2419,26 +2445,33 @@
 
     function renderItemCard(item) {
       const hasMedia = Boolean(item.img && !item.compact);
+      const soldOut = isItemSoldOut(item.id);
+      const paused = isStorePaused();
+      const price = getEffectivePrice(item);
+      const hasOverridePrice = Boolean(state.overrides && state.overrides.prices && state.overrides.prices[item.id]);
+      const disabledAttr = (soldOut || paused) ? 'disabled' : '';
+      const btnText = soldOut ? 'نفد الآن' : (paused ? 'موقف مؤقتاً' : (item.simple ? '+ أضف' : '+ اختر وأضف'));
       return `
-        <article class="item-card ${item.compact ? 'compact' : ''}">
+        <article class="item-card ${item.compact ? 'compact' : ''} ${soldOut ? 'sold-out' : ''}">
           ${hasMedia ? `
             <div class="item-media">
               <img src="${IMAGES[item.img]}" alt="${escapeHtml(item.name)}" loading="lazy" />
-              ${item.featured ? `<span class="item-flag featured">${escapeHtml(item.featured)}</span>` : ''}
+              ${item.featured && !soldOut ? `<span class="item-flag featured">${escapeHtml(item.featured)}</span>` : ''}
+              ${soldOut ? `<span class="sold-out-badge">نفد الآن</span>` : ''}
             </div>
           ` : ''}
           <div class="item-body">
             <div class="item-top">
               <h4 class="item-name">${escapeHtml(item.name)}</h4>
-              ${item.verify ? `<span class="verify-tag">راجع السعر</span>` : ''}
+              ${soldOut && !hasMedia ? `<span class="sold-out-inline">نفد الآن</span>` : (item.verify && !hasOverridePrice ? `<span class="verify-tag">راجع السعر</span>` : '')}
             </div>
             <p class="item-desc">${escapeHtml(item.desc)}</p>
             <div class="item-foot">
-              <span class="item-price tabular">${formatEGP(item.pricePiasters)}</span>
+              <span class="item-price tabular">${formatEGP(price)}</span>
               ${item.simple ? `
-                <button type="button" class="add-btn" onclick="quickAddSimple('${item.id}')">+ أضف</button>
+                <button type="button" class="add-btn" ${disabledAttr} onclick="quickAddSimple('${item.id}')">${btnText}</button>
               ` : `
-                <button type="button" class="add-btn" onclick="openItemModal('${item.id}')">+ اختر وأضف</button>
+                <button type="button" class="add-btn" ${disabledAttr} onclick="openItemModal('${item.id}')">${btnText}</button>
               `}
             </div>
           </div>
@@ -2453,12 +2486,12 @@
     // Quick add simple items
     function quickAddSimple(id) {
       const item = CATALOGUE.find(i => i.id === id);
-      if (!item) return;
+      if (!item || isItemSoldOut(item.id) || isStorePaused()) return;
       addToCart({
         key: item.id,
         id: item.id,
         name: item.name,
-        unitPiasters: item.pricePiasters,
+        unitPiasters: getEffectivePrice(item),
         qty: 1,
         optionsText: '',
         note: ''
@@ -2469,7 +2502,7 @@
     // Item Modal
     function openItemModal(id) {
       const item = CATALOGUE.find(i => i.id === id);
-      if (!item) return;
+      if (!item || isItemSoldOut(item.id) || isStorePaused()) return;
       state.modalItem = item;
       state.modalQty = 1;
 
@@ -2539,7 +2572,7 @@
       if (!state.modalItem) return;
       const extras = getSelectedModalExtras();
       const extraSum = extras.reduce((s, e) => s + e.pricePiasters, 0);
-      const total = (state.modalItem.pricePiasters + extraSum) * state.modalQty;
+      const total = (getEffectivePrice(state.modalItem) + extraSum) * state.modalQty;
       document.getElementById('modalAddBtn').textContent = `أضف للسلة — ${formatEGP(total)}`;
     }
 
@@ -2552,7 +2585,7 @@
       const note = (document.getElementById('mNote')?.value || '').trim();
 
       const extraSum = extras.reduce((s, e) => s + e.pricePiasters, 0);
-      const unitPiasters = item.pricePiasters + extraSum;
+      const unitPiasters = getEffectivePrice(item) + extraSum;
       const opts = [];
       if (spice) opts.push(spice);
       if (extras.length) opts.push('إضافات: ' + extras.map(e => e.name).join('، '));
@@ -2621,6 +2654,11 @@
 
     function addByoToCart() {
       const err = document.getElementById('byoError');
+      if (isStorePaused()) {
+        err.textContent = 'استقبال الطلبات متوقف مؤقتاً.';
+        err.style.display = 'block';
+        return;
+      }
       if (state.byoFillings.length !== 4 || !state.byoExtra) {
         err.textContent = 'برجاء اختيار 4 أنواع حشو + إضافة واحدة أولاً.';
         err.style.display = 'block';
@@ -2831,6 +2869,11 @@
       errBox.style.display = 'none';
       phoneErr.style.display = 'none';
 
+      if (isStorePaused()) {
+        errBox.textContent = 'استقبال الطلبات متوقف مؤقتاً — يمكنك الاتصال بالفرع.';
+        errBox.style.display = 'block';
+        return;
+      }
       if (!name) {
         errBox.textContent = 'برجاء كتابة الاسم.';
         errBox.style.display = 'block';
@@ -2865,6 +2908,15 @@
         deliveryPiasters: priced.deliveryPiasters,
         totalPiasters: priced.totalPiasters
       };
+
+      order.id = 'ord_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+      order.createdAt = new Date().toISOString();
+      order.status = 'new';
+      order.source = 'web';
+      order.isDemo = false;
+      const existingOrders = loadJson(ORDERS_KEY, []);
+      existingOrders.unshift(order);
+      saveJson(ORDERS_KEY, existingOrders);
 
       state.lastOrder = order;
       state.orderStage = 0;
@@ -2957,53 +3009,6 @@
       window.open(`https://wa.me/${STORE.whatsappDigits}?text=${encodeURIComponent(full)}`, '_blank', 'noopener');
     }
 
-    // Owner Preview Modal
-    function openOwnerModal() {
-      updateOwnerStatsUI();
-      const siteJson = {
-        slug: STORE.slug,
-        type: "orders",
-        name: STORE.name,
-        tagline: STORE.tagline,
-        phones: [STORE.phonePrimary, STORE.phoneSecondary],
-        address: STORE.address,
-        mapsUrl: STORE.mapsUrl,
-        hours: "24/7 (Africa/Cairo)",
-        currency: "EGP",
-        moneyUnit: "piasters",
-        categoriesCount: CATEGORIES.length - 1,
-        itemsCount: CATALOGUE.length,
-        googleRating: { value: STORE.rating, count: STORE.reviewCount },
-        draftPricesNeedConfirmation: true
-      };
-      document.getElementById('siteJsonPre').textContent = JSON.stringify(siteJson, null, 2);
-      document.getElementById('ownerModal').classList.add('open');
-    }
-
-    function closeOwnerModal() {
-      document.getElementById('ownerModal').classList.remove('open');
-    }
-
-    function updateOwnerStatsUI() {
-      const c = document.getElementById('statCall');
-      if (!c) return;
-      c.textContent = String(state.taps.call || 0);
-      document.getElementById('statWa').textContent = String(state.taps.whatsapp || 0);
-      document.getElementById('statDir').textContent = String(state.taps.directions || 0);
-    }
-
-    function resetTaps() {
-      state.taps = { call: 0, whatsapp: 0, directions: 0 };
-      saveJson(TAPS_KEY, state.taps);
-      updateOwnerStatsUI();
-      showToast('تم تصفير العدادات');
-    }
-
-    function copySiteJson() {
-      const txt = document.getElementById('siteJsonPre').textContent;
-      navigator.clipboard?.writeText(txt);
-      showToast('تم نسخ site.json');
-    }
 
     // Escape key closes modals
     document.addEventListener('keydown', e => {
@@ -3011,7 +3016,6 @@
         closeItemModal();
         closeCart();
         closeOrderModal();
-        closeOwnerModal();
       }
     });
 
@@ -3024,7 +3028,17 @@
       renderMenu();
     });
 
+    // Live cross-tab sync with Owner dashboard on the same origin
+    window.addEventListener('storage', e => {
+      if (e.key === OVERRIDES_KEY) {
+        state.overrides = loadJson(OVERRIDES_KEY, { paused: false, soldOut: {}, prices: {} });
+        syncPausedUI();
+        renderMenu();
+      }
+    });
+
     // Init
+    syncPausedUI();
     renderCategories();
     renderMenu();
     renderBuilder();
