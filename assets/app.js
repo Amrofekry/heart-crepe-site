@@ -318,7 +318,7 @@ async function submit(form) {
     follow(o);
   } catch (e) {
     if (e.refresh || e.status === 423) await refresh(true);
-    if (e.network) {
+    if (e.network || e.status >= 500) {
       paintCart('النت ضعيف والطلب ماوصلش. جرّب تاني، أو ابعته واتساب.');
       $('#cart .foot').insertAdjacentHTML('beforeend', html`<a class="btn wa full" target="_blank" rel="noopener" href="${waLink(S.store.whatsapp, message(draft()))}">ابعت الطلب على واتساب</a>`);
     } else paintCart(e.message);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { nodeApp } from '../server/dev.js';
+import { nodeApp, notepad, onDisk } from '../server/dev.js';
 import { customerPage, robots } from '../server/pages.js';
 import { isOpen, mobile, html, cairo } from '../assets/shared.js';
 
@@ -353,7 +353,8 @@ test('checking for news never reads the whole order history', async () => {
 test('two servers at once: no lost order, no lost edit, no double order', async () => {
   const file = join(mkdtempSync(join(tmpdir(), 'hc-test-')), 'shop.db');
   const clock = Date.parse('2026-12-28T18:00:00Z');
-  const servers = [1, 2, 3].map(() => nodeApp(file, { setupCode: CODE, now: () => clock }));
+  const memo = notepad();
+  const servers = [1, 2, 3].map(() => nodeApp(file, { setupCode: CODE, now: () => clock, memo }));
   const send = async (n, path, body, cookie = '') => {
     const res = await servers[n % 3].handle(new Request('https://shop.test' + path, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { 'x-hc': '1', cookie, 'x-real-ip': `10.0.0.${n}` } }));
     return { status: res.status, data: await res.json(), cookie: res.headers.get('set-cookie')?.split(';')[0] };
@@ -385,4 +386,43 @@ test('a visitor cannot dodge the wrong-PIN lock by faking an address', async () 
   let last;
   for (let i = 0; i < 7; i++) last = await s.call('POST', '/api/admin/login', { pin: '000111' }, { 'x-real-ip': '9.9.9.9', 'cf-connecting-ip': `1.1.1.${i}`, 'x-forwarded-for': `2.2.2.${i}` });
   assert.equal(last.status, 429);
+});
+
+// The storage plan counts every save and every download.
+test('an order costs four saves, and watching costs nothing', async () => {
+  const disk = onDisk(join(mkdtempSync(join(tmpdir(), 'hc-test-')), 'shop.db')), used = { load: 0, save: 0 };
+  const files = { load: (v) => { used.load++; return disk.load(v); }, save: (d, v) => { used.save++; return disk.save(d, v); } };
+  const s = shop(undefined, { files });
+  await s.setup();
+  await s.call('GET', '/api/admin/sync?since=0');
+  used.load = used.save = 0;
+  const o = (await s.call('POST', '/api/orders', order())).data;
+  await s.call('POST', `/api/admin/orders/${o.no}/accept`, { minutes: 30, fee: 2000 });
+  await s.call('POST', `/api/admin/orders/${o.no}/out`, {});
+  await s.call('POST', `/api/admin/orders/${o.no}/done`, {});
+  for (let i = 0; i < 25; i++) {
+    await s.call('GET', '/api/admin/sync?since=1');
+    await s.call('GET', '/api/orders/' + o.token);
+    await s.call('POST', '/api/tap', { kind: 'visit' }, { 'x-real-ip': '10.0.1.' + i });
+  }
+  assert.deepEqual(used, { load: 0, save: 4 });
+  const { data: r } = await s.call('GET', '/api/admin/report?from=2026-12-28&to=2026-12-28');
+  assert.equal(r.taps.visit, 25, 'visits are counted and saved with the report');
+  assert.equal((await s.call('GET', '/api/admin/report?from=2026-12-28&to=2026-12-28')).data.taps.visit, 25, 'and never twice');
+  assert.equal(used.save, 5);
+});
+
+test('storage trouble is reported, and nothing half-saved remains', async () => {
+  const disk = onDisk(join(mkdtempSync(join(tmpdir(), 'hc-test-')), 'shop.db'));
+  let broken = false;
+  const s = shop(undefined, { files: { load: disk.load, save: (...a) => (broken ? Promise.reject(new Error('storage is down')) : disk.save(...a)) } });
+  await s.setup();
+  broken = true;
+  const log = console.error; console.error = () => {};
+  const body = order();
+  assert.equal((await s.call('POST', '/api/orders', body)).status, 500);
+  console.error = log;
+  assert.equal((await s.app.sql('SELECT COUNT(*) AS n FROM orders'))[0].n, 0);
+  broken = false;
+  assert.equal((await s.call('POST', '/api/orders', body)).status, 201, 'the same order goes through later');
 });

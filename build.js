@@ -21,7 +21,9 @@ const json = (file, data) => writeFile(file, JSON.stringify(data, null, 2));
 await json(`${fn}/package.json`, { type: 'module' });
 await json(`${fn}/.vc-config.json`, {
   runtime: 'nodejs24.x', handler: 'index.mjs', launcherType: 'Nodejs', shouldAddHelpers: false,
-  regions: ['dub1'], // next to the database
+  regions: ['dub1'], // next to the storage
+  // A trial copy can keep its data apart from the real shop: DATA_NAME=trial node build.js
+  environment: { DATA_NAME: process.env.DATA_NAME || 'shop' },
   maxDuration: 30,
 });
 const cache = (value) => ({ 'cache-control': `public, ${value}` });

@@ -1,36 +1,34 @@
 // Runs the same system on plain Node, for tests and for any ordinary server.
 //   SETUP_CODE=... node server/dev.js [port] [database file]
 import { createServer } from 'node:http';
-import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { App } from './app.js';
-import { database } from './db.js';
+import { TAKEN, database } from './db.js';
 import { pageHeaders } from './pages.js';
 import { site, viaNode } from './site.js';
 
-// A SQLite file with the same few functions as the Turso client.
-function fileClient(path) {
-  const open = () => { const db = new DatabaseSync(path); db.exec('PRAGMA journal_mode = WAL'); return db; };
-  const run = (db) => async ({ sql, args }) => {
-    const q = db.prepare(sql), columns = q.columns().map((c) => c.name);
-    return { columns, rows: q.all(...args).map((row) => columns.map((c) => row[c])) };
-  };
+// The same promises as the cloud storage, kept in a file on this computer.
+const slow = () => new Promise((done) => setTimeout(done, 1 + Math.random() * 3));
+export function onDisk(path) {
+  const read = () => { const data = existsSync(path) && readFileSync(path); return data ? { data, version: createHash('sha1').update(data).digest('hex') } : null; };
   return {
-    execute: run(open()),
-    async transaction() {
-      const db = open();
-      try { db.exec('BEGIN IMMEDIATE'); } catch (e) { db.close(); throw e; }
-      return { execute: run(db), commit: async () => db.exec('COMMIT'), close: () => db.close() };
-    },
+    async load(version) { await slow(); const f = read(); return f?.version === version && f ? { version } : f; },
+    async save(data, version) { await slow(); if (read()?.version !== version) throw new Error(TAKEN); writeFileSync(path, data); return read().version; },
   };
 }
+export function notepad(map = new Map()) { return { get: async (k) => map.get(k), set: async (k, v) => { map.set(k, v); } }; }
+
 // Without a file name the data is thrown away at the end.
 export function nodeApp(file, options = {}) {
-  return new App({ ...database(fileClient(file || join(mkdtempSync(join(tmpdir(), 'heart-crepe-')), 'shop.db'))), ...options });
+  const memo = options.memo || notepad();
+  const files = options.files || onDisk(file || join(mkdtempSync(join(tmpdir(), 'heart-crepe-')), 'shop.db.gz'));
+  const db = database(files, memo);
+  return new App({ ...db, memo, ...options });
 }
 
 const root = fileURLToPath(new URL('..', import.meta.url));

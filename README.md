@@ -1,6 +1,6 @@
 # Heart Crepe
 
-Two sites on Vercel, sharing one Turso database:
+Two sites on Vercel, sharing one private data file in Vercel Blob:
 
 - `/` is the customer site: menu, ordering, order tracking.
 - `/owner/` is the restaurant dashboard: live orders, menu, prices, reports, settings.
@@ -8,12 +8,17 @@ Two sites on Vercel, sharing one Turso database:
 ## Put it online
 
 1. Create a Vercel project from this repository. The build settings are in `vercel.json`.
-2. In the project, open Storage and add a Turso database in Dublin (`aws-eu-west-1`), which is next to the server. This adds `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
+2. In the project, open Storage and create a **private** Blob store in Dublin (`dub1`), connected to the project.
 3. In Settings, Environment Variables, add `SETUP_CODE` with a long random code. This is the activation code. Keep it private: it creates the owner PIN, resets it, and publishes the site.
 4. Redeploy.
 5. Open `/owner/`, enter the activation code and choose the owner PIN.
 
-Vercel's free plan is for non-commercial use, so move the project to Pro before a restaurant pays for it.
+## Limits and backups
+
+- Vercel's free plan is for non-commercial use, so move the project to Pro before a restaurant pays for it.
+- The free plan also stops the storage for 30 days after 2,000 saves in a month. An order costs about four saves, so that is roughly 400 orders. While the storage is stopped, customers order by WhatsApp and the dashboard does not open. Pro charges by use and has no such stop.
+- The store keeps one copy a day for a week: `shop-backup-0` (Sunday) to `shop-backup-6`. To go back, download a copy in Vercel's Storage page and upload it as `shop.db.gz`, then redeploy.
+- The owner can also download a readable backup from the dashboard settings.
 
 The site opens as a proposal: it shows «نسخة مقترحة، غير منشورة» and is hidden from search engines.
 
@@ -44,6 +49,6 @@ Orders hold names, phones and addresses. They are visible only after login, and 
 
 - `npm test` runs the server tests.
 - `SETUP_CODE=test-code node server/dev.js 8787` runs both sites on this computer with a temporary database.
-- `npm run build` prepares what Vercel serves.
+- `npm run build` prepares what Vercel serves. `DATA_NAME=trial npm run build` keeps the data of a test copy apart from the real shop.
 
-Without a database (on GitHub Pages, for example), the customer site still works and sends orders by WhatsApp. The dashboard does not.
+Without storage (on GitHub Pages, for example), the customer site still works and sends orders by WhatsApp. The dashboard does not.

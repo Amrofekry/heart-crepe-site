@@ -9,7 +9,7 @@
     "build": "node build.js"
   },
   "dependencies": {
-    "@libsql/client": "0.18.0",
+    "@vercel/blob": "3.0.1",
     "@vercel/functions": "4.0.8"
   },
   "devDependencies": {

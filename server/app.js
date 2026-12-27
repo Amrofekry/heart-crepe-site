@@ -66,8 +66,9 @@ const reply = (data, status = 200, headers = {}) =>
 
 export class App {
   // sql(query, ...params) -> rows. tx(fn) runs fn(sql) alone: no other change can happen in between.
-  constructor({ sql, tx, setupCode = '', now = Date.now, waitUntil = () => {}, contact = 'https://vercel.app', fetch: send = (...a) => fetch(...a) }) {
-    Object.assign(this, { sql, tx, setupCode, now, waitUntil, contact, send });
+  // memo is a small shared notepad that may forget (see db.js).
+  constructor({ sql, tx, memo, setupCode = '', now = Date.now, waitUntil = () => {}, contact = 'https://vercel.app', fetch: send = (...a) => fetch(...a) }) {
+    Object.assign(this, { sql, tx, memo, setupCode, now, waitUntil, contact, send });
     this.hits = new Map();
   }
 
@@ -94,7 +95,7 @@ export class App {
       try { return { value: await fn(inside) }; } catch (e) { if (e instanceof Fail) return { fail: e }; throw e; }
     });
     if (out.fail) throw out.fail;
-    for (const job of later) this.waitUntil(job(this));
+    for (const job of later) this.waitUntil(Promise.resolve(job(this)).catch(console.error));
     return out.value;
   }
 
@@ -249,7 +250,7 @@ export class App {
     await Promise.all(subs.map(async ({ endpoint }) => {
       try {
         const res = await sendPush(endpoint, keys, this.now(), this.contact, this.send);
-        if (res.status === 404 || res.status === 410) await this.sql('DELETE FROM push WHERE endpoint = ?', endpoint);
+        if (res.status === 404 || res.status === 410) await this.change((app) => app.sql('DELETE FROM push WHERE endpoint = ?', endpoint));
       } catch { /* the page itself still rings; a failed push must never fail an order */ }
     }));
   }
@@ -257,8 +258,12 @@ export class App {
     const keys = await this.get('vapid');
     if (keys) return keys;
     // Two phones may ask at the same moment. The first key saved is the one both use.
-    await this.sql('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT (k) DO NOTHING', 'vapid', JSON.stringify(await pushKeys()));
-    return this.get('vapid');
+    const made = await pushKeys();
+    return this.change(async (app) => {
+      const first = await app.get('vapid');
+      if (!first) await app.set('vapid', made);
+      return first || made;
+    });
   }
 
   // ---------- login ----------
@@ -311,6 +316,20 @@ export class App {
     await this.sql("UPDATE orders SET name = '', phone = '', address = '', note = '' WHERE created < ? AND (name <> '' OR phone <> '' OR address <> '' OR note <> '')", before);
     await this.sql('DELETE FROM sessions WHERE created < ?', this.now() - SESSION_DAYS * DAY);
     await this.set('purged', today);
+    await this.saveTaps();
+  }
+
+  // Page visits and taps are counted on the notepad and saved together, because
+  // the storage plan has a monthly number of saves. They are statistics only.
+  async tapped(kind) {
+    const taps = (await this.memo.get('taps')) || {}, key = `${cairo(this.now()).day} ${kind}`;
+    await this.memo.set('taps', { ...taps, [key]: (taps[key] || 0) + 1 });
+  }
+  async saveTaps() {
+    const taps = Object.entries((await this.memo.get('taps')) || {});
+    if (!taps.length) return;
+    for (const [key, n] of taps) await this.sql('INSERT INTO taps (day, kind, n) VALUES (?, ?, ?) ON CONFLICT (day, kind) DO UPDATE SET n = n + excluded.n', ...key.split(' '), n);
+    this.after(() => this.memo.set('taps', {}));
   }
 
   async report(from, to) {
@@ -435,7 +454,7 @@ export class App {
       const { kind } = this.body(r);
       need(['call', 'whatsapp', 'directions', 'visit'].includes(kind), 'نوع مش معروف');
       this.limit(`tap:${ip}`, 30, MIN, 'كتير');
-      await this.sql('INSERT INTO taps (day, kind, n) VALUES (?, ?, 1) ON CONFLICT (day, kind) DO UPDATE SET n = n + 1', cairo(this.now()).day, kind);
+      await this.tapped(kind);
       return reply({ ok: true });
     }
     let m = /^\/api\/orders\/([\w-]{20,40})(\/cancel)?$/.exec(path);
@@ -488,7 +507,7 @@ export class App {
       // The counter is read before the orders: an order saved in between is
       // sent again next time, and never missed.
       const { purged, seq = 0, rev = 0 } = await this.many('purged', 'seq', 'rev');
-      if (purged !== today) await this.forgetOldCustomers(today);
+      if (purged !== today) await this.change((app) => app.forgetOldCustomers(today));
       const since = Number(url.searchParams.get('since')) || 0;
       const orders = since && since === seq ? [] : since
         ? await this.sql(`SELECT o.*, ${VISITS} FROM orders o WHERE o.seq > ? ORDER BY o.seq`, since)
@@ -560,7 +579,11 @@ export class App {
       need(/^\d{4}-\d\d-\d\d$/.test(from) && /^\d{4}-\d\d-\d\d$/.test(to), 'اختار المدة');
       return [from, to];
     };
-    if (is('GET', '/report')) return reply(await this.report(...range()));
+    if (is('GET', '/report')) {
+      const days = range();
+      await this.change((app) => app.saveTaps());
+      return reply(await this.report(...days));
+    }
     if (is('GET', '/orders.csv')) {
       const [from, to] = range();
       return new Response(await this.csv(from, to), { headers: { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="orders-${from}-${to}.csv"` } });
