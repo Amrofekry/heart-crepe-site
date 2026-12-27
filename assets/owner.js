@@ -547,8 +547,13 @@ async function start() {
     app.innerHTML = html`<div class="login"><form><h1>اللوحة مش متاحة</h1><p>${e.network ? 'النسخة دي من غير سيرفر. افتح لينك اللوحة الأصلي.' : 'راجع النت وافتح الصفحة تاني.'}</p></form></div>`;
   }
 }
-loop();
-setInterval(ring, 5000);
-setInterval(() => { if (C && tab === 'orders' && !sheet.open) paintOrders(); }, 60_000);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-start();
+// The first address of this site was on GitHub Pages, which has no server.
+// It sends people on to the real one.
+if (location.hostname.endsWith('.github.io')) location.replace('https://heart-crepe.vercel.app/owner/');
+else {
+  loop();
+  setInterval(ring, 5000);
+  setInterval(() => { if (C && tab === 'orders' && !sheet.open) paintOrders(); }, 60_000);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  start();
+}

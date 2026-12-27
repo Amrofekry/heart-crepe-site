@@ -502,4 +502,7 @@ async function start() {
   setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
   if (!store.get('seen-' + cairo(now()).day)) { store.set('seen-' + cairo(now()).day, 1); tap('visit'); }
 }
-start();
+// The first address of this site was on GitHub Pages, which has no server.
+// It sends people on to the real one.
+if (location.hostname.endsWith('.github.io')) location.replace('https://heart-crepe.vercel.app/' + location.hash);
+else start();

@@ -51,4 +51,6 @@ Orders hold names, phones and addresses. They are visible only after login, and 
 - `SETUP_CODE=test-code node server/dev.js 8787` runs both sites on this computer with a temporary database.
 - `npm run build` prepares what Vercel serves. `DATA_NAME=trial npm run build` keeps the data of a test copy apart from the real shop.
 
-Without storage (on GitHub Pages, for example), the customer site still works and sends orders by WhatsApp. The dashboard does not.
+Without storage, the customer site still works and sends orders by WhatsApp. The dashboard does not.
+
+The first address, on GitHub Pages, is published from `main`. It only sends people on to https://heart-crepe.vercel.app/.

@@ -1,6 +1,6 @@
 // Puts the live menu inside the customer page before it is sent, so the first
 // screen needs one request, and switches search engines on only after publishing.
-export const SITE = 'https://amrofekry.github.io/heart-crepe-site';
+export const SITE = 'https://heart-crepe.vercel.app';
 
 const inScript = (o) => JSON.stringify(o).replace(/</g, '\\u003c');
 
