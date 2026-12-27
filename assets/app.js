@@ -498,7 +498,7 @@ async function start() {
     } catch { /* an old or erased order */ }
   }
   setInterval(hello, 20_000);
-  setInterval(poll, 7000);
+  setInterval(poll, 12_000);
   setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
   if (!store.get('seen-' + cairo(now()).day)) { store.set('seen-' + cairo(now()).day, 1); tap('visit'); }
 }

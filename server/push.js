@@ -17,10 +17,10 @@ export function pushHostAllowed(endpoint) {
   } catch { return false; }
 }
 
-export async function sendPush(endpoint, keys, now, send) {
+export async function sendPush(endpoint, keys, now, contact, send) {
   const key = await crypto.subtle.importKey('jwk', keys.jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const part = (o) => b64(enc.encode(JSON.stringify(o)));
-  const unsigned = `${part({ typ: 'JWT', alg: 'ES256' })}.${part({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + 43_200, sub: 'https://workers.dev' })}`;
+  const unsigned = `${part({ typ: 'JWT', alg: 'ES256' })}.${part({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + 43_200, sub: contact })}`;
   const signature = b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(unsigned)));
   return send(endpoint, { method: 'POST', headers: { authorization: `vapid t=${unsigned}.${signature}, k=${keys.pub}`, ttl: '600', urgency: 'high' } });
 }

@@ -1,17 +1,19 @@
 # Heart Crepe
 
-Two sites on one Cloudflare Worker, sharing one database:
+Two sites on Vercel, sharing one Turso database:
 
 - `/` is the customer site: menu, ordering, order tracking.
 - `/owner/` is the restaurant dashboard: live orders, menu, prices, reports, settings.
 
 ## Put it online
 
-1. `npm install`
-2. `npx wrangler login`
-3. `npx wrangler deploy`
-4. `npx wrangler secret put SETUP_CODE` and type a long random code. This is the activation code. Keep it private: it creates the owner PIN, resets it, and publishes the site.
+1. Create a Vercel project from this repository. The build settings are in `vercel.json`.
+2. In the project, open Storage and add a Turso database in Dublin (`aws-eu-west-1`), which is next to the server. This adds `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
+3. In Settings, Environment Variables, add `SETUP_CODE` with a long random code. This is the activation code. Keep it private: it creates the owner PIN, resets it, and publishes the site.
+4. Redeploy.
 5. Open `/owner/`, enter the activation code and choose the owner PIN.
+
+Vercel's free plan is for non-commercial use, so move the project to Pro before a restaurant pays for it.
 
 The site opens as a proposal: it shows «نسخة مقترحة، غير منشورة» and is hidden from search engines.
 
@@ -41,7 +43,7 @@ Orders hold names, phones and addresses. They are visible only after login, and 
 ## Development
 
 - `npm test` runs the server tests.
-- `SETUP_CODE=test-code node server/dev.js 8787` runs both sites locally without Cloudflare.
-- `npx wrangler dev --var SETUP_CODE:test-code` runs them on Cloudflare's local runtime.
+- `SETUP_CODE=test-code node server/dev.js 8787` runs both sites on this computer with a temporary database.
+- `npm run build` prepares what Vercel serves.
 
-If the pages are served without the Worker (GitHub Pages, for example), the customer site still works and sends orders by WhatsApp. The dashboard does not.
+Without a database (on GitHub Pages, for example), the customer site still works and sends orders by WhatsApp. The dashboard does not.

@@ -1,9 +1,0 @@
-# Only the website itself is public. Everything else stays out of the upload.
-*
-!index.html
-!manifest.webmanifest
-!_headers
-!owner
-!owner/**
-!assets
-!assets/**

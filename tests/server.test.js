@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { nodeApp } from '../server/dev.js';
 import { customerPage, robots } from '../server/pages.js';
 import { isOpen, mobile, html, cairo } from '../assets/shared.js';
@@ -9,7 +12,7 @@ const PIN = '739154';
 
 function shop(start = Date.parse('2026-12-28T18:00:00Z'), options = {}) {
   const clock = { t: start };
-  const app = nodeApp(':memory:', { setupCode: CODE, now: () => clock.t, ...options });
+  const app = nodeApp(null, { setupCode: CODE, now: () => clock.t, ...options });
   let cookie = '';
   const call = async (method, path, body, headers = {}) => {
     const raw = body instanceof Uint8Array;
@@ -70,7 +73,7 @@ test('the same order sent twice is saved once', async () => {
   const o = order();
   const a = await s.call('POST', '/api/orders', o), b = await s.call('POST', '/api/orders', o);
   assert.equal(a.data.token, b.data.token);
-  assert.equal(s.app.sql('SELECT COUNT(*) AS n FROM orders')[0].n, 1);
+  assert.equal((await s.app.sql('SELECT COUNT(*) AS n FROM orders'))[0].n, 1);
 });
 
 test('bad orders are refused', async () => {
@@ -236,18 +239,18 @@ test('publishing needs the code and confirmed prices', async () => {
   assert.equal((await publish('nope')).status, 401);
   assert.equal((await publish(CODE)).status, 400);
   const page = '<meta name="robots" content="noindex, nofollow"><script type="application/json" id="state"></script>';
-  assert.match(customerPage(page, s.app.publicState(), 'https://x.y'), /noindex/);
+  assert.match(customerPage(page, await s.app.publicState(), 'https://x.y'), /noindex/);
   await s.call('POST', '/api/admin/confirm-prices', {});
   for (const i of (await s.call('GET', '/api/admin/config')).data.items.filter((x) => x.confirm)) await s.call('POST', `/api/admin/items/${i.id}`, { price: 5000 });
   assert.equal((await publish(CODE)).status, 200);
-  const live = customerPage(page, s.app.publicState(), 'https://x.y');
+  const live = customerPage(page, await s.app.publicState(), 'https://x.y');
   assert.ok(!live.includes('noindex') && live.includes('application/ld+json'));
   assert.match(robots(true), /Disallow: \/owner\//);
 });
 
-test('a price text cannot break out of the page', () => {
+test('a price text cannot break out of the page', async () => {
   const s = shop();
-  const state = s.app.publicState();
+  const state = await s.app.publicState();
   state.store.name = '</script><script>alert(1)</script>$&';
   const out = customerPage('<script type="application/json" id="state"></script>', state, 'https://x.y');
   assert.equal(out.match(/<script/g).length, 1);
@@ -275,10 +278,10 @@ test('old customer details are erased, totals stay', async () => {
   s.clock.t += 89 * 86_400_000;
   await s.login();
   await s.call('GET', '/api/admin/sync');
-  assert.equal(s.app.sql('SELECT phone FROM orders')[0].phone, '+201012345678');
+  assert.equal((await s.app.sql('SELECT phone FROM orders'))[0].phone, '+201012345678');
   s.clock.t += 2 * 86_400_000;
   await s.call('GET', '/api/admin/sync');
-  const o = s.app.sql('SELECT * FROM orders')[0];
+  const o = (await s.app.sql('SELECT * FROM orders'))[0];
   assert.deepEqual([o.name, o.phone, o.address, o.subtotal], ['', '', '', 22000]);
 });
 
@@ -288,7 +291,7 @@ test('a flood is slowed down', async () => {
   assert.equal((await s.call('POST', '/api/orders', order())).status, 429, 'three waiting orders for one phone');
   for (let i = 0; i < 16; i++) await s.call('POST', '/api/orders', order({ phone: `0109999${String(1000 + i)}` }));
   assert.equal((await s.call('POST', '/api/orders', order({ phone: '01155555555' }))).status, 429);
-  assert.equal((await s.call('POST', '/api/orders', order({ phone: '01155555555' }), { 'cf-connecting-ip': '9.9.9.9' })).status, 201);
+  assert.equal((await s.call('POST', '/api/orders', order({ phone: '01155555555' }), { 'x-real-ip': '9.9.9.9' })).status, 201);
 });
 
 test('a new order wakes the owner phone with a valid signature', async () => {
@@ -309,7 +312,7 @@ test('a new order wakes the owner phone with a valid signature', async () => {
   assert.equal(JSON.parse(raw(p)).aud, 'https://fcm.googleapis.com');
   await s.call('POST', '/api/orders', order());
   await Promise.all(jobs);
-  assert.equal(s.app.sql('SELECT COUNT(*) AS n FROM push')[0].n, 0, 'a dead subscription is removed');
+  assert.equal((await s.app.sql('SELECT COUNT(*) AS n FROM push'))[0].n, 0, 'a dead subscription is removed');
 });
 
 test('a phone order without a number is also erased', async () => {
@@ -321,7 +324,7 @@ test('a phone order without a number is also erased', async () => {
   s.clock.t += 91 * 86_400_000;
   await s.login();
   await s.call('GET', '/api/admin/sync?since=0');
-  const row = s.app.sql('SELECT name, address, subtotal FROM orders WHERE id = ?', made.data.id)[0];
+  const row = (await s.app.sql('SELECT name, address, subtotal FROM orders WHERE id = ?', made.data.id))[0];
   assert.deepEqual([row.name, row.address], ['', '']);
   assert.equal(row.subtotal, made.data.subtotal);
 });
@@ -332,6 +335,7 @@ test('checking for news never reads the whole order history', async () => {
   const s = shop();
   await s.setup();
   await s.call('POST', '/api/orders', order());
+  await s.call('POST', '/api/orders', order());
   await s.call('GET', '/api/admin/sync?since=0'); // the once-a-day clean-up runs here
   const { sql } = s.app;
   const seen = [];
@@ -339,7 +343,46 @@ test('checking for news never reads the whole order history', async () => {
   await s.call('GET', '/api/admin/sync?since=0');
   await s.call('GET', '/api/admin/sync?since=1');
   s.app.sql = sql;
-  const plans = seen.filter(([q]) => /^\s*SELECT/.test(q)).map(([q, p]) => [q, sql('EXPLAIN QUERY PLAN ' + q, ...p).map((r) => r.detail).join(' | ')]);
-  assert.ok(plans.length > 4);
+  const plans = [];
+  for (const [q, p] of seen.filter(([q]) => /^\s*SELECT/.test(q))) plans.push([q, (await sql('EXPLAIN QUERY PLAN ' + q, ...p)).map((r) => r.detail).join(' | ')]);
+  assert.ok(plans.some(([q]) => q.includes('o.seq > ?')) && plans.some(([q]) => q.includes('o.day = ?')));
   for (const [q, plan] of plans) assert.doesNotMatch(plan, /^SCAN|\| SCAN/, q);
+});
+
+// Online, several servers answer at once and share one database.
+test('two servers at once: no lost order, no lost edit, no double order', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'hc-test-')), 'shop.db');
+  const clock = Date.parse('2026-12-28T18:00:00Z');
+  const servers = [1, 2, 3].map(() => nodeApp(file, { setupCode: CODE, now: () => clock }));
+  const send = async (n, path, body, cookie = '') => {
+    const res = await servers[n % 3].handle(new Request('https://shop.test' + path, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { 'x-hc': '1', cookie, 'x-real-ip': `10.0.0.${n}` } }));
+    return { status: res.status, data: await res.json(), cookie: res.headers.get('set-cookie')?.split(';')[0] };
+  };
+  const { cookie } = await send(0, '/api/admin/setup', { code: CODE, pin: PIN });
+
+  const placed = await Promise.all(Array.from({ length: 9 }, (_, i) => send(i, '/api/orders', order({ phone: `0101234567${i}` }))));
+  assert.deepEqual(placed.map((r) => r.status), Array(9).fill(201));
+  assert.equal(new Set(placed.map((r) => r.data.no)).size, 9, 'every order has its own number');
+  const seqs = (await servers[0].sql('SELECT seq FROM orders ORDER BY seq')).map((r) => r.seq);
+  assert.deepEqual(seqs, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+  const same = order({ phone: '01112223334' });
+  const twice = await Promise.all([send(0, '/api/orders', same), send(1, '/api/orders', same), send(2, '/api/orders', same)]);
+  assert.equal(new Set(twice.map((r) => r.data.no)).size, 1, 'the same tap makes one order');
+
+  const ids = ['fc-zinger', 'fc-strips', 'var-shawarma'];
+  await Promise.all(ids.map((id, i) => send(i, `/api/admin/items/${id}/on`, { on: false }, cookie)));
+  const items = await servers[1].get('items');
+  assert.deepEqual(ids.map((id) => items.find((x) => x.id === id)?.on), [false, false, false], 'every switch was saved');
+
+  const accept = await Promise.all([0, 1, 2].map((i) => send(i, '/api/admin/orders/1/accept', { minutes: 30, fee: 2000 }, cookie)));
+  assert.deepEqual(accept.map((r) => r.status).sort(), [200, 409, 409], 'one phone accepts, the others are told');
+});
+
+test('a visitor cannot dodge the wrong-PIN lock by faking an address', async () => {
+  const s = shop();
+  await s.setup();
+  let last;
+  for (let i = 0; i < 7; i++) last = await s.call('POST', '/api/admin/login', { pin: '000111' }, { 'x-real-ip': '9.9.9.9', 'cf-connecting-ip': `1.1.1.${i}`, 'x-forwarded-for': `2.2.2.${i}` });
+  assert.equal(last.status, 429);
 });

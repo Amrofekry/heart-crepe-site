@@ -362,10 +362,10 @@ async function enablePush() {
 }
 
 // ---------- live updates ----------
-// Every check counts toward the host's daily limit, so checks slow down when the
+// Every check counts toward the host's monthly limit, so checks slow down when the
 // shop is quiet or the page is in the background.
 let syncing = false, busyAt = Date.now();
-const pace = () => (document.hidden ? 20_000 : waiting().length || Date.now() - busyAt < 600_000 ? 5000 : 10_000);
+const pace = () => (document.hidden ? 30_000 : Date.now() - busyAt < 1_800_000 ? 10_000 : 15_000);
 const loop = () => setTimeout(async () => { await sync(); loop(); }, pace());
 async function sync() {
   if (!C || syncing) return;
