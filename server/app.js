@@ -60,6 +60,8 @@ export class App {
       'CREATE INDEX IF NOT EXISTS orders_seq ON orders (seq)',
       'CREATE INDEX IF NOT EXISTS orders_day ON orders (day)',
       'CREATE INDEX IF NOT EXISTS orders_phone ON orders (phone)',
+      'CREATE INDEX IF NOT EXISTS orders_status ON orders (status)',
+      'CREATE INDEX IF NOT EXISTS orders_created ON orders (created)',
       'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, role TEXT NOT NULL, created INTEGER NOT NULL)',
       'CREATE TABLE IF NOT EXISTS taps (day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, kind))',
       'CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, type TEXT NOT NULL, data BLOB NOT NULL, created INTEGER NOT NULL)',
@@ -284,7 +286,7 @@ export class App {
     const today = cairo(this.now()).day;
     if (this.get('purged') === today) return;
     const before = this.now() - this.get('store').keepDays * DAY;
-    this.sql("UPDATE orders SET name = '', phone = '', address = '', note = '' WHERE created < ? AND phone <> ''", before);
+    this.sql("UPDATE orders SET name = '', phone = '', address = '', note = '' WHERE created < ? AND (name <> '' OR phone <> '' OR address <> '' OR note <> '')", before);
     this.sql('DELETE FROM sessions WHERE created < ?', this.now() - SESSION_DAYS * DAY);
     this.set('purged', today);
   }
@@ -455,7 +457,7 @@ export class App {
       this.forgetOldCustomers();
       const since = Number(url.searchParams.get('since')) || 0;
       const rows = since
-        ? this.sql('SELECT * FROM orders WHERE seq > ? ORDER BY id', since)
+        ? this.sql('SELECT * FROM orders WHERE seq > ? ORDER BY seq', since)
         : this.sql(`SELECT * FROM orders WHERE status IN ${ACTIVE} OR day = ? ORDER BY id`, cairo(this.now()).day);
       const orders = rows.map((o) => {
         const f = this.full(o);

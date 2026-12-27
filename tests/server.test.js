@@ -311,3 +311,35 @@ test('a new order wakes the owner phone with a valid signature', async () => {
   await Promise.all(jobs);
   assert.equal(s.app.sql('SELECT COUNT(*) AS n FROM push')[0].n, 0, 'a dead subscription is removed');
 });
+
+test('a phone order without a number is also erased', async () => {
+  const s = shop();
+  await s.setup();
+  const made = await s.call('POST', '/api/admin/orders', { ...order({ phone: '' }), key: undefined });
+  assert.equal(made.status, 201);
+  assert.equal(made.data.name, 'أحمد علي');
+  s.clock.t += 91 * 86_400_000;
+  await s.login();
+  await s.call('GET', '/api/admin/sync?since=0');
+  const row = s.app.sql('SELECT name, address, subtotal FROM orders WHERE id = ?', made.data.id)[0];
+  assert.deepEqual([row.name, row.address], ['', '']);
+  assert.equal(row.subtotal, made.data.subtotal);
+});
+
+// The dashboard asks for news every few seconds. Reading every old order each
+// time would use up the free plan's daily reads and stop the shop.
+test('checking for news never reads the whole order history', async () => {
+  const s = shop();
+  await s.setup();
+  await s.call('POST', '/api/orders', order());
+  await s.call('GET', '/api/admin/sync?since=0'); // the once-a-day clean-up runs here
+  const { sql } = s.app;
+  const seen = [];
+  s.app.sql = (q, ...p) => { seen.push([q, p]); return sql(q, ...p); };
+  await s.call('GET', '/api/admin/sync?since=0');
+  await s.call('GET', '/api/admin/sync?since=1');
+  s.app.sql = sql;
+  const plans = seen.filter(([q]) => /^\s*SELECT/.test(q)).map(([q, p]) => [q, sql('EXPLAIN QUERY PLAN ' + q, ...p).map((r) => r.detail).join(' | ')]);
+  assert.ok(plans.length > 4);
+  for (const [q, plan] of plans) assert.doesNotMatch(plan, /^SCAN|\| SCAN/, q);
+});

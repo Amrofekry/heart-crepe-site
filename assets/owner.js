@@ -362,7 +362,11 @@ async function enablePush() {
 }
 
 // ---------- live updates ----------
-let syncing = false;
+// Every check counts toward the host's daily limit, so checks slow down when the
+// shop is quiet or the page is in the background.
+let syncing = false, busyAt = Date.now();
+const pace = () => (document.hidden ? 20_000 : waiting().length || Date.now() - busyAt < 600_000 ? 5000 : 10_000);
+const loop = () => setTimeout(async () => { await sync(); loop(); }, pace());
 async function sync() {
   if (!C || syncing) return;
   syncing = true;
@@ -371,6 +375,7 @@ async function sync() {
     const r = await api('sync?since=' + seq);
     skew = r.now - Date.now();
     misses = 0;
+    if (r.orders.length) busyAt = Date.now();
     seq = r.seq;
     for (const o of r.orders) orders.set(o.id, o);
     orders = new Map([...orders].sort((a, b) => a[0] - b[0]));
@@ -542,7 +547,7 @@ async function start() {
     app.innerHTML = html`<div class="login"><form><h1>اللوحة مش متاحة</h1><p>${e.network ? 'النسخة دي من غير سيرفر. افتح لينك اللوحة الأصلي.' : 'راجع النت وافتح الصفحة تاني.'}</p></form></div>`;
   }
 }
-setInterval(sync, 4000);
+loop();
 setInterval(ring, 5000);
 setInterval(() => { if (C && tab === 'orders' && !sheet.open) paintOrders(); }, 60_000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
