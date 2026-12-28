@@ -508,7 +508,8 @@ export class App {
       // sent again next time, and never missed.
       const { purged, seq = 0, rev = 0 } = await this.many('purged', 'seq', 'rev');
       if (purged !== today) await this.change((app) => app.forgetOldCustomers(today));
-      const since = Number(url.searchParams.get('since')) || 0;
+      let since = Number(url.searchParams.get('since')) || 0;
+      if (since > seq) since = 0; // a backup was put back, so this page starts again
       const orders = since && since === seq ? [] : since
         ? await this.sql(`SELECT o.*, ${VISITS} FROM orders o WHERE o.seq > ? ORDER BY o.seq`, since)
         : await this.sql(`SELECT o.*, ${VISITS} FROM orders o WHERE o.status IN ${ACTIVE} OR o.day = ? ORDER BY o.id`, today);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nodeApp, notepad, onDisk } from '../server/dev.js';
@@ -386,6 +386,27 @@ test('a visitor cannot dodge the wrong-PIN lock by faking an address', async () 
   let last;
   for (let i = 0; i < 7; i++) last = await s.call('POST', '/api/admin/login', { pin: '000111' }, { 'x-real-ip': '9.9.9.9', 'cf-connecting-ip': `1.1.1.${i}`, 'x-forwarded-for': `2.2.2.${i}` });
   assert.equal(last.status, 429);
+});
+
+test('yesterday\'s backup can be put back while the shop is open', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'hc-test-')), 'shop.db.gz');
+  const s = shop(undefined, { files: onDisk(file) });
+  await s.setup();
+  const first = (await s.call('POST', '/api/orders', order({ name: 'قبل النسخة' }))).data;
+  await s.call('POST', `/api/admin/orders/${first.no}/accept`, { minutes: 30, fee: 2000 });
+  const backup = readFileSync(file);
+  for (let i = 0; i < 4; i++) await s.call('POST', '/api/orders', order({ phone: `0101111222${i}` }));
+  const open = (await s.call('GET', '/api/admin/sync?since=0')).data.seq; // where an open dashboard has got to
+
+  writeFileSync(file, backup);
+  const next = nodeApp(null, { files: onDisk(file), setupCode: CODE, now: () => s.clock.t });
+  const ask = async (path, body) => (await next.handle(new Request('https://shop.test' + path, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { 'x-hc': '1', cookie: s.cookie, 'x-real-ip': '7.7.7.7' } }))).json();
+  const made = await ask('/api/orders', order({ name: 'بعد الرجوع' }));
+  const seen = await ask('/api/admin/sync?since=' + open);
+  assert.deepEqual(seen.orders.map((o) => o.name), ['قبل النسخة', 'بعد الرجوع'], 'the login still works and the new order is shown');
+  assert.equal(seen.orders[1].id, made.no);
+  assert.equal((await s.call('POST', '/api/orders', order({ phone: '01033334444' }))).status, 201, 'a server that was already running moves to the restored file');
+  assert.equal((await s.app.sql('SELECT COUNT(*) AS n FROM orders'))[0].n, 3);
 });
 
 // The storage plan counts every save and every download.
