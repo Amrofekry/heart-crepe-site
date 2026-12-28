@@ -91,6 +91,7 @@ function paintTop() {
   const strips = html`
     ${misses > 1 && html`<div class="strip bad">مفيش اتصال. الطلبات الجديدة مش هتظهر لحد ما النت يرجع.</div>`}
     ${sound?.state !== 'running' && html`<button class="strip warn" data-act="sound">دوس هنا عشان صوت الطلبات يشتغل</button>`}
+    ${alerts.known && !alerts.on && !localStorage.getItem('hc-no-alerts') && html`<button class="strip bad" data-act="alerts">الإشعارات مش شغالة على الجهاز ده. دوس هنا</button>`}
     ${n > 0 && html`<button class="strip ring" data-act="tab" data-tab="orders">${n === 1 ? 'طلب جديد مستني تأكيدك' : `${n} طلبات مستنية تأكيدك`}</button>`}`.toString();
   if (paintTop.last !== strips || !$('#strips').innerHTML) { $('#strips').innerHTML = strips; paintTop.last = strips; }
 }
@@ -301,7 +302,7 @@ function paintSettings() {
       <p class="soft">سيب الرسوم فاضية لو بتتحدد مع كل طلب.</p><div class="form" id="zone-rows">${C.zones.map(zoneRow)}</div><button type="button" class="btn" data-act="zone-add">ضيف منطقة</button><button class="btn main">احفظ</button></form></details>
     <details class="set"><summary>الرقم السري والكاشير</summary><form id="pin" class="form"><div class="chips"><label class="chip"><input type="radio" name="role" value="staff" checked><span>رقم الكاشير</span></label><label class="chip"><input type="radio" name="role" value="owner"><span>رقم المالك</span></label></div><p class="soft">الكاشير بيشوف الطلبات ويوقف الأصناف بس. مش بيشوف التقارير ولا الإعدادات. ${C.staffPin ? 'في رقم كاشير شغال. سيب الجديد فاضي عشان توقفه.' : 'لسه مفيش رقم كاشير.'}</p>
       ${text('pin', 'الرقم الجديد', '', html`type="password" dir="ltr" autocomplete="new-password"`)}${text('current', 'رقم المالك الحالي', '', html`type="password" dir="ltr" autocomplete="current-password" required`)}<button class="btn main">احفظ</button></form></details>
-    <details class="set"><summary>تنبيهات الموبايل ده</summary><div class="form"><p>لما يوصل طلب والصفحة مقفولة، الموبايل يرن بإشعار. فعّلها على كل جهاز لوحده.</p><div class="acts"><button class="btn main" data-act="push">فعّل الإشعارات</button><button class="btn" data-act="install" ${installer ? '' : html`hidden`}>ثبّت اللوحة على الموبايل</button></div></div></details>
+    <details class="set"><summary>تنبيهات الموبايل ده</summary><div class="form alerts">${alertsBox()}</div></details>
     <details class="set"><summary>بيانات العملاء والنسخة الاحتياطية</summary><form id="privacy" class="form">${text('keepDays', 'امسح اسم ورقم وعنوان العميل بعد كام يوم؟', s.keepDays, html`type="number" min="7" max="730" dir="ltr"`)}<p class="soft">الأرقام بتفضل في التقارير من غير بيانات العميل.</p><div class="acts"><button class="btn main">احفظ</button><a class="btn" href="../api/admin/backup.json" download>نزّل نسخة احتياطية</a></div></form></details>`;
   drawQR($('#qr'));
 }
@@ -349,16 +350,56 @@ function ring() {
   ringing++;
 }
 const stayAwake = () => navigator.wakeLock?.request('screen').catch(() => {});
-async function enablePush() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return toast('المتصفح ده مش بيدعم الإشعارات. سيب الصفحة مفتوحة وهترن.');
-  if ((await Notification.requestPermission()) !== 'granted') return toast('اسمح بالإشعارات من إعدادات المتصفح وجرّب تاني.');
-  await attempt(async () => {
-    const reg = await navigator.serviceWorker.ready;
-    const { key } = await api('push');
-    const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
-    await api('push', { endpoint: sub.endpoint });
-  }, 'الإشعارات شغالة على الجهاز ده');
+// Whether notifications work on this device is always on the screen, because a
+// phone can refuse them quietly and the shop would miss orders.
+const agent = navigator.userAgent;
+const apple = /iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const alerts = { known: false, on: false, problem: '', endpoint: '' };
+function alertsBlocked() {
+  if (/FBAN|FBAV|Instagram|; wv\)/.test(agent)) return 'اللوحة مفتوحة من جوّه تطبيق تاني. افتح اللينك من كروم نفسه وفعّل الإشعارات من هناك.';
+  if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
+    return apple ? 'على الآيفون لازم تثبّت اللوحة الأول: افتحها من سفاري، دوس زرار المشاركة، واختار «إضافة إلى الشاشة الرئيسية». بعدها افتحها من الأيقونة الجديدة وفعّل الإشعارات.' : 'المتصفح ده مش بيدعم الإشعارات. افتح اللوحة من كروم.';
+  }
+  if (Notification.permission === 'denied') return 'الموبايل مانع إشعارات الموقع ده. دوس على العلامة اللي جنب عنوان الموقع فوق، وافتح الأذونات، واسمح بالإشعارات. بعدها دوس «فعّل الإشعارات» تاني.';
+  return '';
+}
+async function registerDevice() {
+  const late = new Promise((_, no) => setTimeout(() => no(new Error('المتصفح ماردّش. اقفل اللوحة وافتحها وجرّب تاني.')), 10_000));
+  const reg = await Promise.race([navigator.serviceWorker.ready, late]);
+  const { key } = await api('push');
+  const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  let sub = await reg.pushManager.getSubscription();
+  // A device registered with an older key would never ring.
+  const used = sub?.options?.applicationServerKey;
+  if (used && String(new Uint8Array(used)) !== String(raw)) { await sub.unsubscribe(); sub = null; }
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw })
+    .catch((e) => { throw new Error(`المتصفح رفض يسجّل الجهاز ده. جرّب من كروم. (${e.name})`); });
+  await api('push', { endpoint: sub.endpoint });
+  return sub.endpoint;
+}
+// Runs at every start too, so a device the server has lost registers itself again.
+async function checkAlerts() {
+  let problem = alertsBlocked(), endpoint = '';
+  if (!problem && Notification.permission === 'granted') {
+    try { endpoint = await registerDevice(); } catch (e) { problem = e.message; }
+  }
+  Object.assign(alerts, { known: true, on: !!endpoint, problem, endpoint });
+  paintTop();
+  for (const box of $$('.alerts')) box.innerHTML = alertsBox();
+}
+const alertsBox = () => html`<p><b class="${alerts.on ? 'yes' : 'err'}">${alerts.on ? 'الإشعارات شغالة على الجهاز ده.' : 'الإشعارات مش شغالة على الجهاز ده.'}</b></p>
+  <p>${alerts.problem || (alerts.on ? 'جرّبها: دوس الزرار، ولازم يظهرلك إشعار على الجهاز ده خلال ثواني.' : 'لما يوصل طلب والصفحة مقفولة، الموبايل يرن بإشعار. فعّلها على كل جهاز لوحده.')}</p>
+  <div class="acts">${alerts.on ? html`<button type="button" class="btn main" data-act="push-test">ابعت إشعار تجربة</button>` : html`<button type="button" class="btn main" data-act="push">فعّل الإشعارات</button>`}<button type="button" class="btn" data-act="install" ${installer ? '' : html`hidden`}>ثبّت اللوحة على الموبايل</button></div>`;
+async function enablePush(b) {
+  b.disabled = true;
+  if (!alertsBlocked()) await Notification.requestPermission();
+  await checkAlerts();
+  toast(alerts.on ? 'الإشعارات شغالة على الجهاز ده' : 'الإشعارات لسه مش شغالة. اقرا السبب المكتوب.');
+}
+async function testPush(b) {
+  b.disabled = true;
+  if (!await attempt(() => api('push/test', { endpoint: alerts.endpoint }), 'اتبعت. لو ماظهرش، راجع إعدادات إشعارات المتصفح في الموبايل.')) await checkAlerts();
+  b.disabled = false;
 }
 
 // ---------- live updates ----------
@@ -429,6 +470,9 @@ const actions = {
   },
   copy: () => attempt(() => navigator.clipboard.writeText(invite()), 'الرسالة اتنسخت'),
   push: enablePush,
+  'push-test': testPush,
+  alerts: () => openSheet('تنبيهات الجهاز ده', html`<div class="in form alerts">${alertsBox()}</div>`, html`<button class="btn full" data-act="no-alerts">مش محتاجها على الجهاز ده</button>`),
+  'no-alerts': () => { localStorage.setItem('hc-no-alerts', '1'); sheet.close(); paintTop(); },
   install: async () => { await installer?.prompt(); installer = null; paintSettings(); },
   async logout() { await attempt(() => api('logout', {})); C = null; start(); },
 };
@@ -543,6 +587,7 @@ async function start() {
     await sync();
     if (tab === 'orders') paintOrders();
     stayAwake();
+    checkAlerts();
   } catch (e) {
     app.innerHTML = html`<div class="login"><form><h1>اللوحة مش متاحة</h1><p>${e.network ? 'النسخة دي من غير سيرفر. افتح لينك اللوحة الأصلي.' : 'راجع النت وافتح الصفحة تاني.'}</p></form></div>`;
   }

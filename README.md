@@ -13,6 +13,17 @@ Two sites on Vercel, sharing one private data file in Vercel Blob:
 4. Redeploy.
 5. Open `/owner/`, enter the activation code and choose the owner PIN.
 
+### Sign in with Google (optional)
+
+Customers can order without an account. To also show them a Google button:
+
+1. Open console.cloud.google.com, make a project, and open Google Auth Platform. Fill in the app name and the contact email, and choose External. Do not add a logo, because a logo needs a review by Google.
+2. In Audience, press Publish app.
+3. In Clients, create a client of type Web application. In Authorized JavaScript origins write the address of the site, for example `https://heart-crepe.vercel.app`, with nothing after it. No redirect address is needed.
+4. Copy the Client ID (it ends with `.apps.googleusercontent.com`) into the setting `GOOGLE_CLIENT_ID` in Vercel, and deploy again. It is not a secret. The client secret is not used, so do not put it anywhere.
+
+If the address of the site changes, add the new address in step 3. Without `GOOGLE_CLIENT_ID` the button is not shown.
+
 ## Limits and backups
 
 - Vercel's free plan is for non-commercial use, so move the project to Pro before a restaurant pays for it.
@@ -54,6 +65,8 @@ Then publish from الإعدادات ← نشر الموقع. Publishing is refu
 ## Customer data
 
 Orders hold names, phones and addresses. They are visible only after login, and are erased after 90 days by default (الإعدادات ← بيانات العملاء). Downloaded backups contain them too, so store those safely.
+
+A customer who signs in with Google also has a small account: the name, phone and address of their last order, and the list of their orders. Google's email and photo are not stored. The customer can delete the account from the site, and it is erased by itself after the same number of days without an order.
 
 ## Development
 

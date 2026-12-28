@@ -17,6 +17,7 @@ let me = store.get('me', {});
 let mode = store.get('mode', 'delivery');
 let editing = null;          // the item open in the sheet
 let tracked = null;
+let account = null;          // the signed-in customer: { name, saved, orders }
 const pick = { fillings: [], addon: '', spice: 'بارد' };
 
 const now = () => Date.now() + skew;
@@ -78,10 +79,12 @@ function paint() {
   const known = S.zones.filter((z) => z.fee != null);
   $('#faq').innerHTML = html`
     <details><summary>بتفتحوا وتقفلوا امتى؟</summary><p>${s.hours.all ? 'فاتحين 24 ساعة كل يوم.' : `كل يوم من ${hourLabel(s.hours.open)} لـ ${hourLabel(s.hours.close)}.`}</p></details>
+    ${canSignIn() && html`<details><summary>لازم أعمل حساب عشان أطلب؟</summary><p>لأ. لو دخلت بحساب جوجل، بياناتك بتتملى لوحدها وبتلاقي طلباتك على أي موبايل. ومن غيره بتطلب عادي.</p></details>`}
     ${s.delivery && html`<details><summary>التوصيل فين وبكام؟</summary><p>${S.zones.map((z) => z.name).join('، ')}. ${known.length === S.zones.length ? known.map((z) => `${z.name}: ${money(z.fee)}`).join('، ') + '.' : 'رسوم التوصيل بنأكدها معاك قبل ما نبدأ نحضر الطلب.'}</p></details>`}
     <details><summary>الدفع إزاي؟</summary><p>كاش عند الاستلام. مفيش دفع أونلاين ومش بنطلب بيانات كارت.</p></details>
     <details><summary>أقدر ألغي الطلب؟</summary><p>أيوه من صفحة متابعة الطلب، طول ما المطعم لسه مأكدوش. بعد كده كلمنا تليفون.</p></details>`;
-  $('#foot').innerHTML = html`${s.name}، ${s.address}. <a data-link="call" class="num" dir="ltr" href="tel:${s.phones[0]}">${localPhone(s.phones[0])}</a><br>صور الأقسام توضيحية. بنستخدم اسمك ورقمك وعنوانك لتوصيل طلبك بس، وبيتمسحوا بعد ${s.keepDays} يوم.`;
+  $('#foot').innerHTML = html`${s.name}، ${s.address}. <a data-link="call" class="num" dir="ltr" href="tel:${s.phones[0]}">${localPhone(s.phones[0])}</a><br>صور الأقسام توضيحية. بنستخدم اسمك ورقمك وعنوانك لتوصيل طلبك بس، وبيتمسحوا بعد ${s.keepDays} يوم${canSignIn() && ' من آخر طلب ليك'}.`;
+  paintMe();
   paintMenu();
   paintBasketButton();
 }
@@ -247,6 +250,9 @@ function paintCart(message = '') {
         ${l.error ? html`<span></span>` : html`<span class="step"><button type="button" data-act="minus" data-n="${n}" aria-label="قلل">−</button><b class="num">${l.qty}</b><button type="button" data-act="plus" data-n="${n}" aria-label="زود">+</button></span>`}
         <button type="button" class="rm" data-act="remove" data-n="${n}">شيله</button></div>`)}</div>
       ${s.delivery && s.pickup && html`<div class="chips" role="radiogroup" aria-label="طريقة الاستلام">${[['delivery', 'توصيل'], ['pickup', 'هستلم من الفرع']].map(([v, t]) => html`<label class="chip"><input type="radio" name="mode" value="${v}" ${mode === v ? html`checked` : ''}><span>${t}</span></label>`)}</div>`}
+      ${canSignIn() && (account
+    ? html`<div class="ask"><span>داخل بحسابك. البيانات دي هتتحفظ مع الطلب.</span><button type="button" data-act="account">حسابي</button></div>`
+    : html`<div class="ask"><span>تحب بياناتك تتملى لوحدها كل مرة؟</span><button type="button" data-act="account">ادخل بجوجل</button></div>`)}
       <label class="f">الاسم<input name="name" autocomplete="name" maxlength="60" value="${me.name}"></label>
       <label class="f">رقم الموبايل<input name="phone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" maxlength="20" placeholder="01012345678" value="${me.phone}"></label>
       ${mode === 'delivery' && html`
@@ -316,6 +322,7 @@ async function submit(form) {
     paintMenu();
     $('#cart').close();
     follow(o);
+    if (account) loadAccount();
   } catch (e) {
     if (e.refresh || e.status === 423) await refresh(true);
     if (e.network || e.status >= 500) {
@@ -377,6 +384,100 @@ async function poll() {
   } catch { /* next round tries again */ }
 }
 
+// ---------- account, only for customers who want one ----------
+const canSignIn = () => !!S.google && !offlineShop;
+// Google refuses to sign anybody in from inside other apps.
+const insideApp = /FBAN|FBAV|Instagram|BytedanceWebview|musical_ly|; wv\)/.test(navigator.userAgent);
+
+let googleReady = null;
+function loadGoogle() {
+  return (googleReady ||= new Promise((done, failed) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client?hl=ar';
+    s.onload = done;
+    s.onerror = failed;
+    document.head.append(s);
+  }).then(() => window.google.accounts.id.initialize({ client_id: S.google, callback: signIn })).catch((e) => { googleReady = null; throw e; }));
+}
+function paintMe() {
+  $('#me').hidden = !canSignIn();
+  $('#me').textContent = account ? 'حسابي' : 'ادخل';
+}
+function openAccount() {
+  paintAccount();
+  const d = $('#account');
+  if (!d.open) d.showModal();
+  if (account || insideApp) return;
+  // Google draws its own button. Its file is asked for only here.
+  loadGoogle().then(() => {
+    const box = $('#google');
+    if (box) window.google.accounts.id.renderButton(box, { type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular', locale: 'ar', width: Math.min(400, box.clientWidth) });
+  }).catch(() => { const e = $('#account-err'); if (e) e.textContent = 'صفحة جوجل مش بتفتح دلوقتي. جرّب تاني، أو كمّل طلبك من غير حساب.'; });
+}
+function paintAccount(message = '') {
+  const d = $('#account'), head = (title) => html`<div class="head"><h2 id="account-t">${title}</h2><button class="x" data-act="close" aria-label="اقفل">×</button></div>`;
+  if (!account) {
+    d.innerHTML = html`${head('ادخل بحسابك')}<div class="in">
+      <p>ادخل بجوجل، واسمك ورقمك وعنوانك يتملوا لوحدهم في كل طلب، وتلاقي طلباتك اللي فاتت على أي موبايل.</p>
+      ${insideApp ? html`<p class="err">جوجل مش بيسمح بالدخول من جوّه تطبيق تاني. افتح الموقع من كروم أو سفاري، أو كمّل طلبك من غير حساب.</p>` : html`<div id="google"></div>`}
+      <p class="err" id="account-err" role="alert">${message}</p>
+      <p class="hint">الدخول اختياري، وتقدر تطلب من غيره. بنحفظ الاسم والرقم والعنوان اللي بتكتبهم في الطلب بس. مش بنحفظ إيميلك ولا صورتك، ومش بنشوف كلمة السر.</p></div>`;
+    return;
+  }
+  const { saved, orders } = account;
+  d.innerHTML = html`${head('حسابي')}<div class="in">
+    ${saved ? html`<div><p class="hint">بياناتك المحفوظة، من آخر طلب</p><p><b>${saved.name}</b><br><span class="num" dir="ltr">${localPhone(saved.phone)}</span>${saved.address && html`<br>${saved.address}`}</p></div>`
+    : html`<p>دخلت بحسابك. اسمك ورقمك وعنوانك هيتحفظوا مع أول طلب تبعته.</p>`}
+    ${orders.length > 0 && html`<div><p class="hint">طلباتك</p>${orders.map((o) => html`<button class="row" data-act="track" data-token="${o.token}"><span class="t"><b>طلب رقم ${o.no}، ${statusNames[o.status]}</b><span class="d">${o.items.map((i) => `${i.qty} × ${i.name}`).join('، ')}</span></span></button>`)}</div>`}
+    <p class="err" id="account-err" role="alert">${message}</p></div>
+    <div class="foot"><button class="btn line full" data-act="account-out">خروج من الحساب</button><button class="rm err" style="min-height:44px" data-act="account-delete">امسح حسابي</button></div>`;
+}
+// Details typed on this phone stay, unless the customer has just asked for the saved ones.
+function fill({ name, saved }, asked) {
+  const known = saved ? { ...saved, phone: localPhone(saved.phone) } : { name };
+  if (!S.zones.some((z) => z.id === known.zone)) delete known.zone;
+  for (const [k, v] of Object.entries(known)) if (v && (asked || !me[k])) me[k] = v;
+  store.set('me', me);
+}
+async function signIn({ credential }) {
+  try {
+    account = await api('google', { credential });
+  } catch (e) { $('#account-err').textContent = e.network ? 'النت ضعيف. جرّب تاني.' : e.message; return; }
+  store.set('signed', 1);
+  const form = $('#checkout');
+  if (form) remember(form);
+  fill(account, true);
+  paintMe();
+  if (!$('#cart').open) return paintAccount();
+  $('#account').close();
+  paintCart();
+  toast(account.saved ? 'أهلًا بيك. بياناتك اتملت' : 'أهلًا بيك. بياناتك هتتحفظ مع الطلب ده');
+}
+async function loadAccount() {
+  try {
+    const a = await api('account');
+    account = a.signed ? a : null;
+    if (account) fill(account); else store.set('signed', null);
+    paintMe();
+    if ($('#account').open) paintAccount();
+  } catch { /* ordering works without it */ }
+}
+// Somebody else may use this phone next, so the details leave with the customer.
+async function leaveAccount(path, done) {
+  try { await api('account/' + path, {}); } catch (e) { $('#account-err').textContent = e.network ? 'النت ضعيف. جرّب تاني.' : e.message; return; }
+  const gone = new Set(account.orders.map((o) => o.token));
+  mine = mine.filter((o) => !gone.has(o.token));
+  me = {};
+  account = null;
+  store.set('orders', mine);
+  store.set('me', me);
+  store.set('signed', null);
+  paintMe();
+  $('#account').close();
+  if ($('#cart').open) paintCart();
+  toast(done);
+}
+
 // ---------- live menu ----------
 async function refresh(force) {
   if (offlineShop) return;
@@ -394,6 +495,9 @@ const actions = {
   open: (b) => openItem(b.dataset.id),
   close: (b) => b.closest('dialog').close(),
   cart: openCart,
+  account: openAccount,
+  'account-out': () => leaveAccount('out', 'خرجت من الحساب'),
+  'account-delete': () => { if (confirm(`نمسح حسابك وبياناتك المحفوظة؟ الطلبات اللي بعتها بتفضل عند المطعم، وبياناتك فيها بتتمسح بعد ${S.store.keepDays} يوم.`)) leaveAccount('delete', 'حسابك اتمسح'); },
   less: () => { editing.qty = Math.max(1, editing.qty - 1); paintAdd(); },
   more: () => { editing.qty = Math.min(50, editing.qty + 1); paintAdd(); },
   minus: (b) => { const l = basket[b.dataset.n]; if (--l.qty < 1) basket.splice(b.dataset.n, 1); changed(); },
@@ -403,6 +507,7 @@ const actions = {
     if (b.dataset.token) {
       try { tracked = await api('orders/' + b.dataset.token); } catch { toast('الطلب ده مش متاح دلوقتي'); return; }
       $('#cart').close();
+      $('#account').close();
     }
     follow(tracked);
   },
@@ -488,6 +593,7 @@ async function start() {
   }
   if (!offlineShop) { skew = S.now - Date.now(); store.set('menu', S); }
   paint();
+  if (store.get('signed') && canSignIn()) loadAccount();
   const wanted = /^#order=([\w-]+)$/.exec(location.hash)?.[1] || mine[0]?.token;
   if (wanted && !offlineShop) {
     try {

@@ -3,6 +3,7 @@
 // Vercel (vercel.js) and on plain Node (dev.js).
 import seed from '../assets/seed.js';
 import { cairo, clock, isOpen, mobile, priceLine } from '../assets/shared.js';
+import { googleUser } from './google.js';
 import { pushKeys, sendPush, pushHostAllowed } from './push.js';
 
 const MIN = 60_000, DAY = 86_400_000;
@@ -18,7 +19,7 @@ const ACTIVE = "('new','preparing','ready','out')";
 const SETTINGS = ['store', 'zones', 'categories', 'items', 'extras', 'byo'];
 
 // Raise SCHEMA when TABLES changes.
-const SCHEMA = 1;
+const SCHEMA = 2;
 const TABLES = [
   'CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
   `CREATE TABLE IF NOT EXISTS orders (
@@ -35,6 +36,11 @@ const TABLES = [
   'CREATE TABLE IF NOT EXISTS taps (day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, kind))',
   'CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, type TEXT NOT NULL, data BLOB NOT NULL, created INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS push (endpoint TEXT PRIMARY KEY, created INTEGER NOT NULL)',
+  // Customers who chose to sign in, and which orders are theirs.
+  `CREATE TABLE IF NOT EXISTS customers (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL, zone TEXT NOT NULL, address TEXT NOT NULL, used INTEGER NOT NULL)`,
+  'CREATE TABLE IF NOT EXISTS owned (id INTEGER PRIMARY KEY, customer TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS owned_customer ON owned (customer)',
 ];
 // How many finished orders this customer had before this one.
 const VISITS = "CASE WHEN o.phone = '' THEN 0 ELSE (SELECT COUNT(*) FROM orders p WHERE p.phone = o.phone AND p.status = 'done' AND p.id < o.id) END AS visits";
@@ -67,16 +73,17 @@ const reply = (data, status = 200, headers = {}) =>
 export class App {
   // sql(query, ...params) -> rows. tx(fn) runs fn(sql) alone: no other change can happen in between.
   // memo is a small shared notepad that may forget (see db.js).
-  constructor({ sql, tx, memo, setupCode = '', now = Date.now, waitUntil = () => {}, contact = 'https://vercel.app', fetch: send = (...a) => fetch(...a) }) {
-    Object.assign(this, { sql, tx, memo, setupCode, now, waitUntil, contact, send });
+  // google is the shop's client ID. Without it nobody sees a sign-in button.
+  constructor({ sql, tx, memo, setupCode = '', google = '', now = Date.now, waitUntil = () => {}, contact = 'https://vercel.app', fetch: send = (...a) => fetch(...a) }) {
+    Object.assign(this, { sql, tx, memo, setupCode, google, now, waitUntil, contact, send });
     this.hits = new Map();
+    this.googleKeys = {};
   }
 
-  // Creates the tables once. Later starts cost a single small read.
-  ready() { return (this.started ||= this.migrate().catch((e) => { this.started = null; throw e; })); }
-  async migrate() {
-    const done = await this.get('schema').catch(() => undefined);
-    if (done === SCHEMA) return;
+  // Creates the tables. Looked at every time, because a backup that was put back
+  // may be older than this code. When nothing is missing it costs one small read.
+  async ready() {
+    if ((await this.get('schema').catch(() => undefined)) === SCHEMA) return;
     await this.tx(async (sql) => {
       for (const q of TABLES) await sql(q);
       for (const [k, v] of Object.entries(seed)) await sql('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT (k) DO NOTHING', k, JSON.stringify(v));
@@ -132,6 +139,7 @@ export class App {
       items: items.filter((i) => !i.hidden).map(({ hidden, confirm, ...i }) => (!store.published && confirm === 'unclear' ? { ...i, unsure: true } : i)),
       extras: extras.filter((e) => e.on).map(({ confirm, ...e }) => e),
       byo,
+      ...(this.google ? { google: this.google } : {}),
     };
   }
 
@@ -187,7 +195,7 @@ export class App {
     return this.one('SELECT * FROM orders WHERE key = ?', key);
   }
 
-  async placeOrder(b, ip) {
+  async placeOrder(b, ip, customer) {
     const key = text(b.key, 60);
     need(/^[\w-]{16,60}$/.test(key), 'حدّث الصفحة وجرّب تاني');
     // The same tap sent twice on a weak connection returns the first order.
@@ -204,6 +212,7 @@ export class App {
     if (waiting >= 3) throw new Fail(429, 'عندك 3 طلبات لسه مستنية التأكيد. كلمنا تليفون لو مستعجل.');
 
     const saved = await this.insert(o, 'web', key);
+    if (customer) await this.keepCustomer(customer, o, b.zone, saved.id);
     this.after((app) => app.notify());
     return this.track(saved);
   }
@@ -266,6 +275,56 @@ export class App {
     });
   }
 
+  // ---------- customers who sign in with Google ----------
+  // Signing in saves nothing. The name, phone and address are kept only with an
+  // order, in the same save, because the storage plan has a monthly number of saves.
+  async signIn(r) {
+    need(this.google, 'مش موجود', 404);
+    this.limit(`google:${r.ip}`, 60, 10 * MIN, 'محاولات كتير في وقت قصير. استنى شوية وجرّب تاني.');
+    const user = await googleUser(this.body(r).credential, this.google, this.now(), this.googleKeys, this.send);
+    need(user, 'جوجل ماأكدش الحساب. جرّب تاني.', 401);
+    const part = `${await sha('google ' + user.sub)}.${this.now() + SESSION_DAYS * DAY}`;
+    const cookie = `${part}.${await this.sign(part, await this.secret())}`;
+    return reply(await this.account(part.split('.')[0], user.name), 200, { 'set-cookie': this.cookie(cookie, SESSION_DAYS * 86400, r.url, 'hcu') });
+  }
+  // The key that signs customers' cookies. Made once.
+  async secret() {
+    const kept = await this.get('secret');
+    if (kept) return kept;
+    const made = token() + token();
+    return this.change(async (app) => {
+      const first = await app.get('secret');
+      if (!first) await app.set('secret', made);
+      return first || made;
+    });
+  }
+  async sign(part, secret) {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret + this.setupCode), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(part)));
+  }
+  async customer(r) {
+    const [, part, until, mac] = /(?:^|;\s*)hcu=([0-9a-f]{64}\.(\d+))\.([0-9a-f]{64})(?:;|$)/.exec(r.cookie) || [];
+    const secret = part && this.google && Number(until) > this.now() && await this.get('secret');
+    return secret && same(mac, await this.sign(part, secret)) ? part.split('.')[0] : null;
+  }
+  async account(id, name = '') {
+    if (!id) return { signed: false };
+    const saved = await this.one('SELECT name, phone, zone, address FROM customers WHERE id = ?', id);
+    const orders = await this.sql('SELECT o.* FROM owned w JOIN orders o ON o.id = w.id WHERE w.customer = ? ORDER BY w.id DESC LIMIT 10', id);
+    return { signed: true, name, saved: saved || null, orders: orders.map((o) => this.track(o)) };
+  }
+  async keepCustomer(id, o, zone, order) {
+    // Picking an order up from the shop keeps the address of the last delivery.
+    await this.sql(
+      `INSERT INTO customers (id, name, phone, zone, address, used) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET name = excluded.name, phone = excluded.phone, used = excluded.used,
+         zone = CASE WHEN excluded.address = '' THEN zone ELSE excluded.zone END,
+         address = CASE WHEN excluded.address = '' THEN address ELSE excluded.address END`,
+      id, o.name, o.phone, o.address ? zone : '', o.address, this.now(),
+    );
+    await this.sql('INSERT INTO owned (id, customer) VALUES (?, ?)', order, id);
+  }
+
   // ---------- login ----------
   async pinHash(pin, salt) {
     const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin + this.setupCode), 'PBKDF2', false, ['deriveBits']);
@@ -301,8 +360,8 @@ export class App {
     await this.sql('INSERT INTO sessions (id, role, created) VALUES (?, ?, ?)', await sha(t), role, this.now());
     return reply({ role }, 200, { 'set-cookie': this.cookie(t, SESSION_DAYS * 86400, url) });
   }
-  cookie(value, age, url) {
-    return `hc=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Strict${url.protocol === 'https:' ? '; Secure' : ''}`;
+  cookie(value, age, url, name = 'hc') {
+    return `${name}=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Strict${url.protocol === 'https:' ? '; Secure' : ''}`;
   }
   async who(r) {
     const t = /(?:^|;\s*)hc=([\w-]+)/.exec(r.cookie)?.[1];
@@ -314,6 +373,8 @@ export class App {
   async forgetOldCustomers(today) {
     const before = this.now() - (await this.get('store')).keepDays * DAY;
     await this.sql("UPDATE orders SET name = '', phone = '', address = '', note = '' WHERE created < ? AND (name <> '' OR phone <> '' OR address <> '' OR note <> '')", before);
+    await this.sql('DELETE FROM customers WHERE used < ?', before);
+    await this.sql('DELETE FROM owned WHERE id IN (SELECT id FROM orders WHERE created < ?)', before);
     await this.sql('DELETE FROM sessions WHERE created < ?', this.now() - SESSION_DAYS * DAY);
     await this.set('purged', today);
     await this.saveTaps();
@@ -424,6 +485,8 @@ export class App {
       if (method === 'GET') return await this.route(r);
       // A form on another website cannot send this header, so it cannot act as the owner.
       need(req.headers.get('x-hc') === '1', 'طلب مرفوض', 403);
+      // Asks Google for its keys, so it must not hold up other changes.
+      if (r.path === '/api/google') return await this.signIn(r);
       return await this.change((app) => app.route(r));
     } catch (e) {
       if (e instanceof Fail) return reply({ error: e.message, ...e.extra }, e.status);
@@ -449,7 +512,17 @@ export class App {
       return photo ? new Response(photo.data, { headers: { 'content-type': photo.type, 'cache-control': 'public, max-age=31536000, s-maxage=31536000, immutable' } }) : new Response('', { status: 404 });
     }
     if (is('GET', '/api/public')) return reply(await this.publicState());
-    if (is('POST', '/api/orders')) return reply(await this.placeOrder(this.body(r), ip), 201);
+    if (is('POST', '/api/orders')) return reply(await this.placeOrder(this.body(r), ip, await this.customer(r)), 201);
+    if (is('GET', '/api/account')) return reply(await this.account(await this.customer(r)));
+    if (is('POST', '/api/account/out') || is('POST', '/api/account/delete')) {
+      if (path.endsWith('/delete')) {
+        const id = await this.customer(r);
+        need(id, 'سجل دخولك تاني', 401);
+        await this.sql('DELETE FROM customers WHERE id = ?', id);
+        await this.sql('DELETE FROM owned WHERE customer = ?', id);
+      }
+      return reply({ signed: false }, 200, { 'set-cookie': this.cookie('', 0, r.url, 'hcu') });
+    }
     if (is('POST', '/api/tap')) {
       const { kind } = this.body(r);
       need(['call', 'whatsapp', 'directions', 'visit'].includes(kind), 'نوع مش معروف');
@@ -563,6 +636,16 @@ export class App {
       need(pushHostAllowed(endpoint), 'الجهاز ده مش مدعوم');
       await this.sql('INSERT INTO push (endpoint, created) VALUES (?, ?) ON CONFLICT (endpoint) DO NOTHING', endpoint, this.now());
       await this.sql('DELETE FROM push WHERE endpoint NOT IN (SELECT endpoint FROM push ORDER BY created DESC LIMIT 10)');
+      return reply({ ok: true });
+    }
+    // Rings this one device, so the owner knows today that tomorrow's order will be heard.
+    if (is('POST', '/push/test')) {
+      const endpoint = String(this.body(r).endpoint), keys = await this.get('vapid');
+      this.limit(`push:${ip}`, 6, MIN, 'استنى دقيقة وجرّب تاني.');
+      need(keys && await this.one('SELECT endpoint FROM push WHERE endpoint = ?', endpoint), 'الجهاز ده مش متسجّل. فعّل الإشعارات الأول.', 404);
+      const { status } = await sendPush(endpoint, keys, this.now(), this.contact, this.send).catch(() => ({ status: 0 }));
+      if (status === 404 || status === 410) await this.sql('DELETE FROM push WHERE endpoint = ?', endpoint);
+      need(status >= 200 && status < 300, `الإشعار ماتبعتش (${status}). فعّل الإشعارات تاني.`, 502);
       return reply({ ok: true });
     }
 

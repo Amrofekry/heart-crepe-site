@@ -10,7 +10,7 @@ export async function site(app, page, req) {
   const published = !!state?.store.published;
   if (path === '/robots.txt') return new Response(robots(published), { headers: { 'content-type': 'text/plain' } });
   if (path !== '/' && path !== '/index.html') return new Response('', { status: 404 });
-  return new Response(state ? customerPage(page, state, origin) : page.replaceAll(SITE, origin), { headers: pageHeaders(published) });
+  return new Response(state ? customerPage(page, state, origin) : page.replaceAll(SITE, origin), { headers: pageHeaders(published, state?.google) });
 }
 
 // Connects a Node request to a function that takes a Request and gives a Response.

@@ -6,7 +6,7 @@ import { App } from './app.js';
 import { TAKEN, database } from './db.js';
 import { site, viaNode } from './site.js';
 
-const { BLOB_STORE_ID, BLOB_READ_WRITE_TOKEN, SETUP_CODE: setupCode, DATA_NAME: name, VERCEL_PROJECT_PRODUCTION_URL: home } = process.env;
+const { BLOB_STORE_ID, BLOB_READ_WRITE_TOKEN, SETUP_CODE: setupCode, GOOGLE_CLIENT_ID: google = '', DATA_NAME: name, VERCEL_PROJECT_PRODUCTION_URL: home } = process.env;
 
 // Vercel's Runtime Cache. If it forgets or is down, the site only gets a little slower.
 const lasts = { version: 300, backup: 86_400, taps: 7 * 86_400 };
@@ -39,7 +39,7 @@ async function backup(data) {
 }
 
 const app = BLOB_STORE_ID || BLOB_READ_WRITE_TOKEN
-  ? new App({ ...database(files, memo, { trust: 1000 }), memo, setupCode, waitUntil, contact: `https://${home || 'vercel.app'}` })
+  ? new App({ ...database(files, memo, { trust: 1000 }), memo, setupCode, google: google.trim(), waitUntil, contact: `https://${home || 'vercel.app'}` })
   : null;
 
 export default (rq, rs) => viaNode(rq, rs, `https://${rq.headers.host}`, (req) => site(app, page, req));

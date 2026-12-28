@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nodeApp, notepad, onDisk } from '../server/dev.js';
-import { customerPage, robots } from '../server/pages.js';
+import { customerPage, pageHeaders, robots } from '../server/pages.js';
 import { isOpen, mobile, html, cairo } from '../assets/shared.js';
 
 const CODE = 'activation-code-1';
@@ -315,6 +315,26 @@ test('a new order wakes the owner phone with a valid signature', async () => {
   assert.equal((await s.app.sql('SELECT COUNT(*) AS n FROM push'))[0].n, 0, 'a dead subscription is removed');
 });
 
+test('the owner can check that this device really gets notifications', async () => {
+  let status = 201;
+  const sent = [];
+  const s = shop(undefined, { fetch: async (url) => { sent.push(url); return new Response('', { status }); } });
+  await s.setup();
+  const mine = 'https://fcm.googleapis.com/fcm/send/mine', ring = (headers) => s.call('POST', '/api/admin/push/test', { endpoint: mine }, headers);
+  await s.call('GET', '/api/admin/push');
+  assert.equal((await ring()).status, 404, 'not registered yet');
+  assert.equal(sent.length, 0, 'nothing is sent to an address the shop does not know');
+  await s.call('POST', '/api/admin/push', { endpoint: mine });
+  assert.equal((await ring({ cookie: '' })).status, 401);
+  assert.equal((await ring()).status, 200);
+  assert.deepEqual(sent, [mine]);
+  status = 403;
+  assert.equal((await ring()).status, 502, 'a refusal is shown, not hidden');
+  status = 410;
+  assert.equal((await ring()).status, 502);
+  assert.equal((await ring()).status, 404, 'a dead address is forgotten');
+});
+
 test('a phone order without a number is also erased', async () => {
   const s = shop();
   await s.setup();
@@ -446,4 +466,165 @@ test('storage trouble is reported, and nothing half-saved remains', async () => 
   assert.equal((await s.app.sql('SELECT COUNT(*) AS n FROM orders'))[0].n, 0);
   broken = false;
   assert.equal((await s.call('POST', '/api/orders', body)).status, 201, 'the same order goes through later');
+});
+
+// ---------- customers who sign in with Google ----------
+const CLIENT = '1234-shop.apps.googleusercontent.com';
+const b64 = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
+const rsa = () => crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) }, true, ['sign', 'verify']);
+
+// A shop whose "Google" is this test: same format, our own key.
+async function googleShop(options = {}) {
+  const pair = await rsa(), g = { asked: 0, kid: 'key-1', pair };
+  const s = shop(undefined, {
+    google: CLIENT, ...options,
+    fetch: async (url) => {
+      assert.equal(url, 'https://www.googleapis.com/oauth2/v3/certs');
+      g.asked++;
+      return new Response(JSON.stringify({ keys: [{ ...(await crypto.subtle.exportKey('jwk', g.pair.publicKey)), kid: g.kid }] }), { headers: { 'cache-control': 'public, max-age=20000' } });
+    },
+  });
+  const token = async (claims = {}, { key = g.pair.privateKey, head = {} } = {}) => {
+    const part = `${b64({ alg: 'RS256', kid: g.kid, typ: 'JWT', ...head })}.${b64({ iss: 'https://accounts.google.com', aud: CLIENT, sub: '1001', name: 'منى سمير', email: 'mona@example.test', exp: s.clock.t / 1000 + 3600, ...claims })}`;
+    return `${part}.${Buffer.from(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, Buffer.from(part))).toString('base64url')}`;
+  };
+  const enter = async (claims) => {
+    const r = await s.call('POST', '/api/google', { credential: await token(claims) }, { cookie: '' });
+    return { ...r, cookie: r.headers.get('set-cookie')?.split(';')[0] };
+  };
+  const as = (cookie) => (method, path, body) => s.call(method, path, body, { cookie });
+  return { ...s, g, token, enter, as };
+}
+
+test('without a Google client ID there is no sign-in at all', async () => {
+  const s = shop();
+  const state = (await s.call('GET', '/api/public')).data;
+  assert.equal('google' in state, false);
+  assert.equal((await s.call('POST', '/api/google', { credential: 'x' })).status, 404);
+  assert.doesNotMatch(pageHeaders(true, state.google)['content-security-policy'], /google/);
+  assert.match(pageHeaders(true, CLIENT)['content-security-policy'], /script-src 'self' https:\/\/accounts\.google\.com\/gsi\/client;/);
+  assert.doesNotMatch(pageHeaders(false)['content-security-policy'], /google/, 'the dashboard never talks to Google');
+});
+
+test('a signed-in customer finds their details and orders on another phone', async () => {
+  const s = await googleShop();
+  const first = await s.enter();
+  assert.equal(first.status, 200);
+  assert.deepEqual([first.data.signed, first.data.name, first.data.saved, first.data.orders], [true, 'منى سمير', null, []]);
+  assert.match(first.headers.get('set-cookie'), /^hcu=[^;]+; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Strict; Secure$/);
+
+  const one = await s.as(first.cookie)('POST', '/api/orders', order({ name: 'منى', phone: '01111111111' }));
+  assert.equal(one.status, 201);
+  assert.equal((await s.as(first.cookie)('POST', '/api/orders', order({ name: 'منى', phone: '01111111111', mode: 'pickup' }))).status, 201);
+  await s.call('POST', '/api/orders', order({ phone: '01111111111' }));
+
+  const other = await s.enter();
+  assert.deepEqual(other.data.saved, { name: 'منى', phone: '+201111111111', zone: 'gate1', address: 'شارع العوضي عمارة 12' }, 'a pickup order keeps the delivery address');
+  assert.deepEqual(other.data.orders.map((o) => o.no), [2, 1], 'an order sent without signing in is not added by its phone number');
+  assert.equal(other.data.orders[1].token, one.data.token);
+  assert.equal((await s.as(other.cookie)('GET', '/api/account')).data.orders.length, 2);
+
+  const stranger = await s.enter({ sub: '2002' });
+  assert.deepEqual([stranger.data.saved, stranger.data.orders], [null, []]);
+  const kept = JSON.stringify([await s.app.sql('SELECT * FROM customers'), await s.app.sql('SELECT * FROM owned')]);
+  assert.doesNotMatch(kept, /mona@|1001"/, 'neither the email nor Google\'s number is stored');
+});
+
+test('forged, foreign and old Google answers are refused', async () => {
+  const s = await googleShop(), stranger = await rsa(), now = s.clock.t / 1000;
+  const send = async (credential) => (await s.call('POST', '/api/google', { credential })).status;
+  assert.equal(await send(await s.token()), 200);
+  const bad = {
+    'another website': s.token({ aud: '999-other.apps.googleusercontent.com' }),
+    'another issuer': s.token({ iss: 'https://evil.test' }),
+    'too old': s.token({ exp: now - 1 }),
+    'no end': s.token({ exp: undefined }),
+    'no person': s.token({ sub: undefined }),
+    'wrong key': s.token({}, { key: stranger.privateKey }),
+    'other method': s.token({}, { head: { alg: 'none' } }),
+  };
+  for (const [name, t] of Object.entries(bad)) assert.equal(await send(await t), 401, name);
+  const [h, , sig] = (await s.token()).split('.');
+  assert.equal(await send(`${h}.${b64({ iss: 'accounts.google.com', aud: CLIENT, sub: '2002', exp: now + 60 })}.${sig}`), 401, 'changed after signing');
+  for (const t of ['', 'a.b.c', 'null.null.null', undefined, `${h}.${b64('null')}.${sig}`]) assert.equal(await send(t), 401, String(t));
+  assert.equal((await s.call('POST', '/api/google', { credential: await s.token() }, { 'x-hc': '' })).status, 403, 'another website cannot sign anybody in');
+});
+
+test('a changed cookie is nobody, and an old one ends', async () => {
+  const s = await googleShop();
+  const { cookie } = await s.enter();
+  const signed = async (c) => (await s.as(c)('GET', '/api/account')).data.signed;
+  assert.equal(await signed(cookie), true);
+  const [id, until, mac] = cookie.slice(4).split('.');
+  assert.equal(await signed(`hcu=${'0'.repeat(64)}.${until}.${mac}`), false);
+  assert.equal(await signed(`hcu=${id}.${+until + 1}.${mac}`), false);
+  assert.equal(await signed(`hcu=${id}.${until}.${'0'.repeat(64)}`), false);
+  assert.equal(await signed(''), false);
+  assert.equal((await s.as(cookie)('GET', '/api/admin/config')).status, 401, 'a customer is never the owner');
+  s.clock.t += 91 * 86_400_000;
+  assert.equal(await signed(cookie), false);
+});
+
+test('Google\'s keys are kept, and a new key is found', async () => {
+  const s = await googleShop();
+  await s.enter(); await s.enter(); await s.enter();
+  assert.equal(s.g.asked, 1);
+  Object.assign(s.g, { kid: 'key-2', pair: await rsa() });
+  assert.equal((await s.enter()).status, 401, 'asked less than a minute ago');
+  s.clock.t += 61_000;
+  assert.equal((await s.enter()).status, 200);
+  assert.equal(s.g.asked, 2);
+});
+
+test('signing in costs no save, and an order still costs one', async () => {
+  const file = onDisk(join(mkdtempSync(join(tmpdir(), 'hc-test-')), 'shop.db.gz'));
+  let saves = 0;
+  const s = await googleShop({ files: { load: file.load, save: (...a) => { saves++; return file.save(...a); } } });
+  await s.enter(); // makes the tables and the signing key
+  saves = 0;
+  const { cookie } = await s.enter({ sub: '3003' });
+  await s.as(cookie)('GET', '/api/account');
+  assert.equal(saves, 0);
+  await s.as(cookie)('POST', '/api/orders', order());
+  assert.equal(saves, 1);
+  await s.as(cookie)('POST', '/api/account/out', {});
+  assert.equal(saves, 1);
+});
+
+test('a customer can delete the account, and unused ones are erased', async () => {
+  const s = await googleShop();
+  await s.setup();
+  const count = async () => [(await s.app.sql('SELECT COUNT(*) AS n FROM customers'))[0].n, (await s.app.sql('SELECT COUNT(*) AS n FROM owned'))[0].n];
+  const a = await s.enter(), b = await s.enter({ sub: '2002' });
+  await s.as(a.cookie)('POST', '/api/orders', order({ phone: '01000000001' }));
+  await s.as(b.cookie)('POST', '/api/orders', order({ phone: '01000000002' }));
+  assert.deepEqual(await count(), [2, 2]);
+  assert.equal((await s.as('')('POST', '/api/account/delete', {})).status, 401);
+  const gone = await s.as(a.cookie)('POST', '/api/account/delete', {});
+  assert.match(gone.headers.get('set-cookie'), /^hcu=; Path=\/; Max-Age=0;/);
+  assert.deepEqual(await count(), [1, 1], 'only their own');
+  assert.equal((await s.call('GET', '/api/admin/sync?since=0')).data.orders.length, 2, 'the shop still has both orders to cook');
+  s.clock.t += 91 * 86_400_000;
+  await s.login();
+  await s.call('GET', '/api/admin/sync?since=0');
+  assert.deepEqual(await count(), [0, 0]);
+});
+
+test('a backup made before customers could sign in still works', async () => {
+  const s = await googleShop();
+  await s.setup();
+  await s.call('POST', '/api/orders', order());
+  const { cookie } = await s.enter();
+  // The file goes back to the way it was, while the server is running.
+  await s.app.tx(async (sql) => {
+    await sql('DROP TABLE customers');
+    await sql('DROP TABLE owned');
+    await sql("DELETE FROM kv WHERE k = 'secret'");
+    await sql("UPDATE kv SET v = '1' WHERE k = 'schema'");
+  });
+  assert.equal((await s.call('GET', '/api/admin/sync?since=0')).data.orders.length, 1);
+  assert.equal((await s.as(cookie)('GET', '/api/account')).data.signed, false);
+  const again = await s.enter();
+  assert.equal((await s.as(again.cookie)('POST', '/api/orders', order())).status, 201);
+  assert.equal((await s.as(again.cookie)('GET', '/api/account')).data.orders.length, 1);
 });

@@ -53,6 +53,6 @@ export function serve(app, port) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.argv[2]) || 8787;
-  serve(nodeApp(process.argv[3], { setupCode: process.env.SETUP_CODE || 'test-code' }), port);
+  serve(nodeApp(process.argv[3], { setupCode: process.env.SETUP_CODE || 'test-code', google: process.env.GOOGLE_CLIENT_ID }), port);
   console.log(`http://localhost:${port}/  and  http://localhost:${port}/owner/`);
 }

@@ -24,10 +24,18 @@ export function customerPage(page, state, origin) {
 
 export const robots = (published) => (published ? 'User-agent: *\nAllow: /\nDisallow: /owner/\nDisallow: /api/\n' : 'User-agent: *\nDisallow: /\n');
 
-export const pageHeaders = (indexable) => ({
+// The page may talk to nobody but this site, and to Google only for its sign-in button.
+const gsi = 'https://accounts.google.com/gsi/';
+const policy = (google) => [
+  "default-src 'self'", "img-src 'self' data: blob:", `style-src 'self' 'unsafe-inline'${google ? ` ${gsi}style` : ''}`,
+  ...(google ? [`script-src 'self' ${gsi}client`, `connect-src 'self' ${gsi}`, `frame-src ${gsi}`] : []),
+  "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'", "object-src 'none'",
+].join('; ');
+
+export const pageHeaders = (indexable, google) => ({
   'content-type': 'text/html; charset=utf-8',
   'cache-control': 'no-cache',
-  'content-security-policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+  'content-security-policy': policy(google),
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'strict-origin-when-cross-origin',
   'permissions-policy': 'camera=(), microphone=(), geolocation=()',
