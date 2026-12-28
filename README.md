@@ -17,8 +17,18 @@ Two sites on Vercel, sharing one private data file in Vercel Blob:
 
 - Vercel's free plan is for non-commercial use, so move the project to Pro before a restaurant pays for it.
 - The free plan also stops the storage for 30 days after 2,000 saves in a month. An order costs about four saves, so that is roughly 400 orders. While the storage is stopped, customers order by WhatsApp and the dashboard does not open. Pro charges by use and has no such stop.
-- The store keeps one copy a day for a week: `shop-backup-0` (Sunday) to `shop-backup-6`. To go back, download a copy in Vercel's Storage page and upload it as `shop.db.gz`, then redeploy.
+- The store keeps one copy a day for a week: `shop-backup-0` (Sunday) to `shop-backup-6`. Each is made at the first save after midnight UTC, which is 2 or 3 am in Cairo.
 - The owner can also download a readable backup from the dashboard settings.
+
+### Put a backup back
+
+1. Download the readable backup from the dashboard settings. Orders made after the daily copy will not be in the dashboard any more, so this file is how you find those customers.
+2. Deploy once with `node server/restore.js 1 && node build.js` as the build command (1 is Monday, 0 is Sunday). It checks the copy, keeps the current data for a week as `shop-before-restore`, and only then replaces it. With no number, it lists the files.
+3. Deploy again with the normal build command, or the next deploy will restore again.
+
+The site stays open meanwhile. The PIN goes back to the one in the copy, and new orders continue from its last order number, so a few numbers may repeat.
+
+Do not delete `shop.db.gz` by hand: the next order would start an empty shop.
 
 The site opens as a proposal: it shows «نسخة مقترحة، غير منشورة» and is hidden from search engines.
 
